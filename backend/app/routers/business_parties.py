@@ -7,14 +7,17 @@ from app.models import BusinessParty, BusinessPartyType, User
 from app.schemas import BusinessPartyCreate, BusinessPartyUpdate, BusinessPartyOut
 from app.rbac import get_current_user, require_admin, require_staff_or_admin
 from app.audit import log_audit
+from app.security.ids import clean_search
 
 router = APIRouter(prefix="/business-parties", tags=["business-parties"])
 
 @router.get("", response_model=List[BusinessPartyOut])
 def list_business_parties(
-    type: Optional[str] = Query(None, description="client | vendor | both"),
-    search: Optional[str] = Query(None, description="Search name or code"),
+    type: Optional[str] = Query(None, max_length=10, description="client | vendor | both"),
+    search: Optional[str] = Query(None, max_length=100, description="Search name or code"),
     active: Optional[bool] = Query(True),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(500, ge=1, le=1000),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
@@ -29,9 +32,9 @@ def list_business_parties(
         else:
             query = query.filter(BusinessParty.type == type)
     if search:
-        s = f"%{search.strip()}%"
-        query = query.filter((BusinessParty.name.ilike(s)) | (BusinessParty.code.ilike(s)))
-    return query.order_by(BusinessParty.name).all()
+        s = f"%{clean_search(search)}%"
+        query = query.filter((BusinessParty.name.ilike(s, escape="\\")) | (BusinessParty.code.ilike(s, escape="\\")))
+    return query.order_by(BusinessParty.name).offset(skip).limit(limit).all()
 
 @router.post("", response_model=BusinessPartyOut, status_code=status.HTTP_201_CREATED)
 def create_business_party(

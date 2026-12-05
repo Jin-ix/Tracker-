@@ -6,29 +6,34 @@ from typing import List, Optional, Dict, Any
 from app.database import get_db
 from app.models import StockMovement, PartUnit, PartCatalog, Location, User
 from app.schemas import StockMovementOut
-from app.rbac import get_current_user
+from app.rbac import get_current_user, scope_to_user_locations, staff_location_ids
 
 router = APIRouter(prefix="/stock-movements", tags=["stock-movements"])
+
+VALID_MOVEMENT_TYPES = {"INWARD", "OUTWARD", "TRANSFER", "STATUS_CHANGE", "INSPECTION", "RETURN", "ADJUSTMENT", "SCRAP"}
 
 
 @router.get("", response_model=List[Dict[str, Any]])
 def list_stock_movements(
-    part_unit_id: Optional[str] = Query(None, description="Filter by Part Unit UID"),
-    movement_type: Optional[str] = Query(None, description="INWARD | OUTWARD | TRANSFER | RETURN | INSPECTION | ADJUSTMENT | STATUS_CHANGE"),
-    location_id: Optional[str] = Query(None),
-    reference_type: Optional[str] = Query(None),
+    part_unit_id: Optional[str] = Query(None, max_length=64, description="Filter by Part Unit UID"),
+    movement_type: Optional[str] = Query(None, max_length=30, description="INWARD | OUTWARD | TRANSFER | RETURN | INSPECTION | ADJUSTMENT | STATUS_CHANGE"),
+    location_id: Optional[str] = Query(None, max_length=64),
+    reference_type: Optional[str] = Query(None, max_length=30),
     sort: str = Query("desc", pattern="^(asc|desc)$"),
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
     """Retrieve immutable, chronological stock/part movement ledger."""
-    query = db.query(StockMovement)
+    query = scope_to_user_locations(db.query(StockMovement), user, StockMovement.from_location_id, StockMovement.to_location_id)
     if part_unit_id:
         query = query.filter(StockMovement.part_unit_id == part_unit_id)
     if movement_type:
-        query = query.filter(StockMovement.movement_type == movement_type.upper())
+        normalized = movement_type.upper()
+        if normalized not in VALID_MOVEMENT_TYPES:
+            raise HTTPException(status_code=422, detail=f"movement_type must be one of {sorted(VALID_MOVEMENT_TYPES)}")
+        query = query.filter(StockMovement.movement_type == normalized)
     if location_id:
         query = query.filter((StockMovement.from_location_id == location_id) | (StockMovement.to_location_id == location_id))
     if reference_type:
@@ -79,11 +84,14 @@ def get_stock_summary(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
-    """Stock reflects actual individual unit records and validated transactions."""
-    status_counts = db.query(
-        PartUnit.current_status,
-        func.count(PartUnit.id)
-    ).group_by(PartUnit.current_status).all()
+    """Stock reflects actual individual unit records and validated transactions (facility-scoped for operators)."""
+    allowed_locs = staff_location_ids(user)
+    unit_q = scope_to_user_locations(
+        db.query(PartUnit.current_status, func.count(PartUnit.id)),
+        user,
+        PartUnit.current_location_id,
+    )
+    status_counts = unit_q.group_by(PartUnit.current_status).all()
 
     stock_by_status = {
         s: 0 for s in [
@@ -96,7 +104,10 @@ def get_stock_summary(
         stock_by_status[s] = count
         total_physical += count
 
-    locations = db.query(Location).filter(Location.active == True).all()
+    loc_query = db.query(Location).filter(Location.active == True)
+    if allowed_locs is not None:
+        loc_query = loc_query.filter(Location.id.in_(allowed_locs or ["__none__"]))
+    locations = loc_query.all()
     by_location = []
     for loc in locations:
         loc_units = db.query(PartUnit).filter(PartUnit.current_location_id == loc.id).all()

@@ -1,5 +1,6 @@
 import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
 from app.database import get_db
@@ -9,10 +10,13 @@ from app.models import (
     OutwardUnitAllocation
 )
 from app.schemas import InwardDCCreate, InwardDCOut, InwardUnitReceiptCreate, InwardUnitReceiptOut
-from app.rbac import get_current_user, require_staff_or_admin, check_location_permission
+from app.rbac import get_current_user, require_staff_or_admin, check_location_permission, can_read_record, scope_to_user_locations
 from app.audit import log_audit
 from app.config import settings
 from app.qr_payload import generate_qr_token, build_secure_qr_payload
+from app.security.ids import clean_search
+from app.security.logging import EVENT_INWARD_CREATED, EVENT_RETURN, log_security_event
+from app.security.rate_limit import rate_limit
 
 router = APIRouter(prefix="/inward-dcs", tags=["inward-dcs"])
 
@@ -32,16 +36,16 @@ def generate_inward_dc_number(db: Session) -> str:
 
 @router.get("", response_model=List[Dict[str, Any]])
 def list_inward_dcs(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    vendor_id: Optional[str] = Query(None),
-    location_id: Optional[str] = Query(None),
-    search: Optional[str] = Query(None, description="Search DC number or remarks"),
-    skip: int = 0,
-    limit: int = 50,
+    status_filter: Optional[str] = Query(None, alias="status", max_length=30),
+    vendor_id: Optional[str] = Query(None, max_length=64),
+    location_id: Optional[str] = Query(None, max_length=64),
+    search: Optional[str] = Query(None, max_length=100, description="Search DC number or remarks"),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(50, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
-    query = db.query(InwardDC)
+    query = scope_to_user_locations(db.query(InwardDC), user, InwardDC.receiving_location_id)
     if status_filter:
         query = query.filter(InwardDC.status == status_filter)
     if vendor_id:
@@ -49,8 +53,10 @@ def list_inward_dcs(
     if location_id:
         query = query.filter(InwardDC.receiving_location_id == location_id)
     if search:
-        s = f"%{search.strip()}%"
-        query = query.filter((InwardDC.dc_number.ilike(s)) | (InwardDC.purpose.ilike(s)) | (InwardDC.remarks.ilike(s)))
+        s = f"%{clean_search(search)}%"
+        query = query.filter(
+            (InwardDC.dc_number.ilike(s, escape="\\")) | (InwardDC.purpose.ilike(s, escape="\\")) | (InwardDC.remarks.ilike(s, escape="\\"))
+        )
     
     dcs = query.order_by(InwardDC.received_date.desc()).offset(skip).limit(limit).all()
     out = []
@@ -83,9 +89,11 @@ def list_inward_dcs(
 @router.post("", response_model=Dict[str, Any], status_code=status.HTTP_201_CREATED)
 def create_inward_dc(
     dc_in: InwardDCCreate,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin)
 ):
+    rate_limit("inward-dc-create", 60, 60, key="user")(request, user)
     if not check_location_permission(user, dc_in.receiving_location_id):
         raise HTTPException(status_code=403, detail="You are not authorized to create inward transactions at this facility.")
     
@@ -145,6 +153,8 @@ def create_inward_dc(
     db.refresh(dc)
 
     log_audit(db, user.id, "CREATE_INWARD_DC", "InwardDC", dc.id, after={"dc_number": dc.dc_number})
+    log_security_event(EVENT_INWARD_CREATED, "success", user=user, request=request, resource_type="InwardDC", resource_id=dc.id,
+                        detail=f"dc_number={dc.dc_number} items={len(dc.items)}")
     return {
         "id": dc.id,
         "dc_number": dc.dc_number,
@@ -160,7 +170,7 @@ def get_inward_dc_detail(
     user: User = Depends(get_current_user)
 ):
     dc = db.query(InwardDC).filter((InwardDC.id == dc_id) | (InwardDC.dc_number == dc_id)).first()
-    if not dc:
+    if not dc or not can_read_record(user, dc.receiving_location_id):
         raise HTTPException(status_code=404, detail="Inward DC not found")
     
     items_out = []
@@ -234,12 +244,19 @@ def get_inward_dc_detail(
 def record_inward_unit_receipt(
     dc_id: str,
     rec_in: InwardUnitReceiptCreate,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin)
 ):
     """Record an individual unit receipt under an Inward DC.
     Actual inward quantity is derived from individual receipt records.
     A physical unit may be received again after being returned (retains same UID, creates new receipt event)."""
+    rate_limit("inward-receipt", 120, 60, key="user")(request, user)
+    if db.bind is not None and db.bind.dialect.name == "sqlite":
+        # Auth lookup above opened a WAL read snapshot; close it and acquire a write lock
+        # immediately so concurrent receipts for the same DC line are serialized strictly.
+        db.commit()
+        db.execute(text("BEGIN IMMEDIATE"))
     dc = db.query(InwardDC).filter((InwardDC.id == dc_id) | (InwardDC.dc_number == dc_id)).first()
     if not dc:
         raise HTTPException(status_code=404, detail="Inward DC not found")
@@ -247,7 +264,14 @@ def record_inward_unit_receipt(
     if not check_location_permission(user, dc.receiving_location_id):
         raise HTTPException(status_code=403, detail="Not authorized to process inward receipts at this facility.")
 
-    item = db.query(InwardDCItem).filter(InwardDCItem.id == rec_in.inward_dc_item_id, InwardDCItem.inward_dc_id == dc.id).first()
+    # Lock the line item first, then count, so concurrent receipts for the same line are
+    # serialised and cannot push the received quantity above the expected quantity.
+    item = (
+        db.query(InwardDCItem)
+        .filter(InwardDCItem.id == rec_in.inward_dc_item_id, InwardDCItem.inward_dc_id == dc.id)
+        .with_for_update()
+        .first()
+    )
     if not item:
         raise HTTPException(status_code=400, detail="Inward DC line item not found")
 
@@ -280,8 +304,18 @@ def record_inward_unit_receipt(
                 status_code=400,
                 detail=f"Unit '{unit.uid}' is already '{unit.current_status}' in inventory and cannot be received again until dispatched."
             )
+        if unit.current_status in ["Lost", "Retired"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unit '{unit.uid}' is '{unit.current_status}' and cannot be received via challan."
+            )
 
         is_return = unit.current_status in ["Dispatched", "In Transit", "Returned"]
+        if not is_return and not check_location_permission(user, unit.current_location_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to receive a unit located at another facility.",
+            )
         before_status = unit.current_status
         unit.current_location_id = dc.receiving_location_id
         unit.current_status = "In Stock" if rec_in.condition == "OK" else "Damaged" if rec_in.condition == "Damaged" else "Under Inspection"
@@ -390,6 +424,10 @@ def record_inward_unit_receipt(
     db.refresh(receipt)
 
     log_audit(db, user.id, "RECORD_UNIT_RECEIPT", "InwardUnitReceipt", receipt.id, after={"uid": unit.uid, "dc": dc.dc_number})
+    log_security_event(
+        EVENT_RETURN if is_return else EVENT_INWARD_CREATED, "success", user=user, request=request,
+        resource_type="InwardUnitReceipt", resource_id=receipt.id, detail=f"uid={unit.uid} dc={dc.dc_number}",
+    )
 
     return {
         "receipt_id": receipt.id,

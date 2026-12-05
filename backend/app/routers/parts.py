@@ -1,6 +1,7 @@
 import io
+import re
 import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Query, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from typing import List, Optional
@@ -8,14 +9,21 @@ import pandas as pd
 from app.database import get_db
 from app.models import Part, PartStatus, QualityStatus, User, Attachment, ScanEvent, Location, PartUnit, LabelPrintHistory
 from app.schemas import PartCreate, PartUpdate, PartOut
-from app.rbac import get_current_user, require_admin, require_admin_or_viewer, require_staff_or_admin
+from app.rbac import get_current_user, require_admin, require_admin_or_viewer, require_staff_or_admin, scope_to_user_locations, can_read_record
 from app.audit import log_audit
 from app.qr_payload import build_qr_payload
 from app.config import settings
 from app.pdf_generator import generate_single_label_pdf, generate_label_sheet_pdf
 from app.storage import storage
+from app.security.files import FileValidationError, validate_upload
+from app.security.ids import clean_search, safe_filename_part
+from app.security.logging import EVENT_UPLOAD_REJECTED, log_security_event
+from app.security.rate_limit import rate_limit
 
 router = APIRouter(prefix="/parts", tags=["parts"])
+
+BULK_IMPORT_MAX_ROWS = 5000
+BULK_LABEL_MAX_ITEMS = 100
 
 def generate_part_id(db: Session) -> str:
     current_year = datetime.datetime.utcnow().year
@@ -51,27 +59,27 @@ def enrich_part_with_qr(part: Part) -> dict:
 
 @router.get("", response_model=List[PartOut])
 def list_parts(
-    search: Optional[str] = None,
-    status: Optional[str] = None,
-    location: Optional[str] = None,
-    part_number: Optional[str] = None,
-    lot: Optional[str] = None,
-    serial: Optional[str] = None,
-    skip: int = 0,
-    limit: int = 100,
+    search: Optional[str] = Query(None, max_length=100),
+    status: Optional[str] = Query(None, max_length=30),
+    location: Optional[str] = Query(None, max_length=64),
+    part_number: Optional[str] = Query(None, max_length=50),
+    lot: Optional[str] = Query(None, max_length=50),
+    serial: Optional[str] = Query(None, max_length=50),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
-    query = db.query(Part)
+    query = scope_to_user_locations(db.query(Part), user, Part.current_location)
     if search:
-        s = f"%{search}%"
+        s = f"%{clean_search(search)}%"
         query = query.filter(
             or_(
-                Part.id.ilike(s),
-                Part.part_number.ilike(s),
-                Part.name.ilike(s),
-                Part.lot.ilike(s),
-                Part.serial.ilike(s)
+                Part.id.ilike(s, escape="\\"),
+                Part.part_number.ilike(s, escape="\\"),
+                Part.name.ilike(s, escape="\\"),
+                Part.lot.ilike(s, escape="\\"),
+                Part.serial.ilike(s, escape="\\")
             )
         )
     if status:
@@ -79,11 +87,11 @@ def list_parts(
     if location:
         query = query.filter(Part.current_location == location)
     if part_number:
-        query = query.filter(Part.part_number.ilike(f"%{part_number}%"))
+        query = query.filter(Part.part_number.ilike(f"%{clean_search(part_number)}%", escape="\\"))
     if lot:
-        query = query.filter(Part.lot.ilike(f"%{lot}%"))
+        query = query.filter(Part.lot.ilike(f"%{clean_search(lot)}%", escape="\\"))
     if serial:
-        query = query.filter(Part.serial.ilike(f"%{serial}%"))
+        query = query.filter(Part.serial.ilike(f"%{clean_search(serial)}%", escape="\\"))
 
     parts = query.order_by(Part.created_at.desc()).offset(skip).limit(limit).all()
     return [enrich_part_with_qr(p) for p in parts]
@@ -135,7 +143,7 @@ def get_part_detail(
     user: User = Depends(get_current_user)
 ):
     part = db.query(Part).filter(Part.id == part_id).first()
-    if not part:
+    if not part or not can_read_record(user, part.current_location, part.origin_location):
         raise HTTPException(status_code=404, detail="Part not found")
     
     # Get scan timeline & attachments
@@ -228,7 +236,7 @@ def update_part(
     admin: User = Depends(require_admin)
 ):
     part = db.query(Part).filter(Part.id == part_id).first()
-    if not part:
+    if not part or not can_read_record(user, part.current_location, part.origin_location):
         raise HTTPException(status_code=404, detail="Part not found")
     
     before_dict = {c.name: str(getattr(part, c.name)) for c in part.__table__.columns}
@@ -245,39 +253,60 @@ def update_part(
     return enrich_part_with_qr(part)
 
 @router.post("/bulk-import")
-def bulk_import_parts(
+async def bulk_import_parts(
+    request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin)
 ):
     """Bulk import parts from CSV or Excel file with a validation report."""
-    contents = file.file.read()
-    filename = file.filename.lower()
-    
+    rate_limit("bulk-import", 10, 60, key="user")(request, admin)
+    contents = await file.read(16 * 1024 * 1024 + 1)
+    if len(contents) > 16 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Import file exceeds the 16MB limit")
+
+    # The file is validated by content, not by its name alone.
     try:
-        if filename.endswith(".csv"):
+        extension, _mime = validate_upload(file.filename, file.content_type, contents)
+    except FileValidationError as exc:
+        log_security_event(EVENT_UPLOAD_REJECTED, "denied", user=admin, request=request, detail="bulk import rejected")
+        raise HTTPException(status_code=400, detail=exc.message)
+    if extension not in (".csv", ".xlsx", ".xls"):
+        raise HTTPException(status_code=400, detail="Only CSV or Excel (.xlsx, .xls) files are supported")
+
+    try:
+        if extension == ".csv":
             df = pd.read_csv(io.BytesIO(contents))
-        elif filename.endswith((".xlsx", ".xls")):
-            df = pd.read_excel(io.BytesIO(contents))
         else:
-            raise HTTPException(status_code=400, detail="Only CSV or Excel (.xlsx, .xls) files are supported")
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to parse file: {str(e)}")
+            df = pd.read_excel(io.BytesIO(contents))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Failed to parse file. Upload a valid CSV or Excel workbook.")
+
+    if len(df) > BULK_IMPORT_MAX_ROWS:
+        raise HTTPException(status_code=413, detail=f"Import limited to {BULK_IMPORT_MAX_ROWS} rows per file")
 
     required_cols = ["part_number", "name", "material", "lot", "serial", "origin_location", "manufactured_on"]
     missing = [c for c in required_cols if c not in df.columns]
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing required columns: {', '.join(missing)}")
 
+    known_locations = {row[0] for row in db.query(Location.id).all()}
     success_count = 0
     errors = []
     
     for idx, row in df.iterrows():
         row_num = idx + 2
         try:
-            pid = str(row.get("id")) if pd.notna(row.get("id")) and str(row.get("id")).strip() else generate_part_id(db)
+            origin = str(row["origin_location"]).strip()
+            if origin not in known_locations:
+                errors.append(f"Row {row_num}: Unknown origin location '{origin[:50]}'.")
+                continue
+            pid = str(row.get("id")).strip() if pd.notna(row.get("id")) and str(row.get("id")).strip() else generate_part_id(db)
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", pid):
+                errors.append(f"Row {row_num}: Part ID '{pid[:50]}' has invalid characters.")
+                continue
             if db.query(Part).filter(Part.id == pid).first():
-                errors.append(f"Row {row_num}: Part ID '{pid}' already exists.")
+                errors.append(f"Row {row_num}: Part ID '{pid[:50]}' already exists.")
                 continue
 
             new_part = Part(
@@ -289,20 +318,23 @@ def bulk_import_parts(
                 lot=str(row["lot"]).strip(),
                 serial=str(row["serial"]).strip(),
                 quantity=int(row.get("quantity", 1)) if pd.notna(row.get("quantity")) else 1,
-                origin_location=str(row["origin_location"]).strip(),
+                origin_location=origin,
                 manufactured_on=str(row["manufactured_on"]).replace("-", "").strip(),
                 status=PartStatus.REGISTERED.value,
-                current_location=str(row["origin_location"]).strip(),
+                current_location=origin,
                 quality_status=QualityStatus.PENDING.value,
                 created_by=admin.id
             )
             db.add(new_part)
             db.commit()
             success_count += 1
-        except Exception as ex:
+        except Exception:
+            # Row-level problems are reported without internal details.
             db.rollback()
-            errors.append(f"Row {row_num}: {str(ex)}")
+            errors.append(f"Row {row_num}: Invalid or missing value in one of the required columns.")
 
+    if success_count:
+        log_audit(db, admin.id, "BULK_IMPORT_PARTS", "Part", "-", after={"imported": success_count, "failed": len(errors)})
     return {
         "total_rows": len(df),
         "imported": success_count,
@@ -313,14 +345,16 @@ def bulk_import_parts(
 @router.get("/{part_id}/label.pdf")
 def get_part_single_label_pdf(
     part_id: str,
-    width_mm: float = Query(50.0),
-    height_mm: float = Query(30.0),
-    code_type: str = Query("QR"),
+    request: Request,
+    width_mm: float = Query(50.0, ge=20, le=150),
+    height_mm: float = Query(30.0, ge=10, le=100),
+    code_type: str = Query("QR", pattern=r"^(?i:qr|datamatrix)$"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
+    rate_limit("label-pdf", 60, 60, key="user")(request, user)
     part = db.query(Part).filter(Part.id == part_id).first()
-    if not part:
+    if not part or not can_read_record(user, part.current_location):
         raise HTTPException(status_code=404, detail="Part not found")
         
     enriched = enrich_part_with_qr(part)
@@ -332,29 +366,39 @@ def get_part_single_label_pdf(
         code_type=code_type
     )
     return Response(content=pdf_bytes, media_type="application/pdf", headers={
-        "Content-Disposition": f"inline; filename=label_{part_id}.pdf"
+        "Content-Disposition": f"inline; filename=label_{safe_filename_part(part_id)}.pdf"
     })
 
 @router.post("/bulk-label-sheet.pdf")
 def get_bulk_label_sheet(
     part_ids: List[str],
-    code_type: str = Query("QR"),
+    request: Request,
+    code_type: str = Query("QR", pattern=r"^(?i:qr|datamatrix)$"),
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin)
 ):
+    # PDF generation is expensive: cap how many labels one request may render.
+    if not part_ids or len(part_ids) > BULK_LABEL_MAX_ITEMS:
+        raise HTTPException(status_code=413, detail=f"Select between 1 and {BULK_LABEL_MAX_ITEMS} items per label sheet")
+    rate_limit("bulk-label-sheet", 20, 60, key="user")(request, user)
+    part_ids = list(dict.fromkeys(part_ids))
     items = []
-    # 1. Search in Part table
+    # 1. Search in Part table (facility-scoped)
     parts = db.query(Part).filter(Part.id.in_(part_ids)).all()
     for p in parts:
+        if not can_read_record(user, p.current_location):
+            continue
         enriched = enrich_part_with_qr(p)
         items.append({
             "part": enriched,
             "qr_payload": enriched["qr_payload"]
         })
         
-    # 2. Search in PartUnit table (13-table serialized pieces)
+    # 2. Search in PartUnit table (13-table serialized pieces, facility-scoped)
     units = db.query(PartUnit).filter((PartUnit.uid.in_(part_ids)) | (PartUnit.id.in_(part_ids))).all()
     for u in units:
+        if not can_read_record(user, u.current_location_id):
+            continue
         cat = u.catalog
         p_data = {
             "id": u.uid,

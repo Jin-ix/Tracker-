@@ -39,22 +39,22 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
   const [catalogId, setCatalogId] = useState('');
   const [partNumber, setPartNumber] = useState('');
   const [partName, setPartName] = useState('');
-  const [material, setMaterial] = useState('EN8 Forged Steel');
+  const [material, setMaterial] = useState('');
   const [revision, setRevision] = useState('A');
   const [description, setDescription] = useState('');
 
   const [uid, setUid] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
-  const [lotNumber, setLotNumber] = useState('LOT-2026-01');
+  const [lotNumber, setLotNumber] = useState('');
   const [clientId, setClientId] = useState('');
   const [supplierId, setSupplierId] = useState('');
-  const [purpose, setPurpose] = useState('Production Stock / Traceability');
+  const [purpose, setPurpose] = useState('');
   const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
   const [inwardDcId, setInwardDcId] = useState('');
   const [inwardDcNumber, setInwardDcNumber] = useState('');
   const [quantity, setQuantity] = useState(1);
-  const [locationId, setLocationId] = useState(selectedLocation || 'PLANT-1');
-  const [storageLocation, setStorageLocation] = useState('Rack A-01 / Bay 1');
+  const [locationId, setLocationId] = useState(selectedLocation || '');
+  const [storageLocation, setStorageLocation] = useState('');
   const [custodianName, setCustodianName] = useState(user?.name || '');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -159,7 +159,7 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
       {registeredUnit ? (
         <div className="space-y-4">
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+            <CheckCircle2 className="w-5 h-5 text-[#16A34A] dark:text-emerald-400 shrink-0" />
             <div>
               <h4 className="font-bold text-xs text-emerald-950">Part Registered & QR Code Signed</h4>
               <p className="text-[11px] text-emerald-800">
@@ -169,32 +169,32 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 border border-slate-200 rounded-xl p-4 items-center">
-            <div className="bg-white p-2.5 rounded-lg border border-slate-200 flex items-center justify-center mx-auto w-32 h-32">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] rounded-xl p-4 items-center">
+            <div className="bg-white dark:bg-[#111C2E] p-2.5 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-center mx-auto w-32 h-32">
               {qrPreviewUrl ? (
                 <img src={qrPreviewUrl} alt="Part QR Code" className="w-28 h-28 object-contain" />
               ) : (
-                <QrCode className="w-20 h-20 text-slate-900" />
+                <QrCode className="w-20 h-20 text-[#172033] dark:text-white" />
               )}
             </div>
             <div className="sm:col-span-2 space-y-1 text-xs">
               <div className="font-mono font-bold text-[#0F172A] text-base">{registeredUnit.uid}</div>
-              <div className="font-bold text-slate-900 text-sm">
+              <div className="font-bold text-[#172033] dark:text-white text-sm">
                 {registeredUnit.part_name} ({registeredUnit.part_number})
               </div>
-              <div className="text-slate-600 font-mono">
+              <div className="text-[#64748B] dark:text-slate-300 font-mono">
                 Serial: {registeredUnit.serial_number} • Qty: {registeredUnit.quantity}
               </div>
-              <div className="text-slate-600">
+              <div className="text-[#64748B] dark:text-slate-300">
                 Facility: {registeredUnit.current_location_id} ({registeredUnit.storage_location || 'Main Store'})
               </div>
-              <div className="text-[11px] font-mono text-emerald-700 break-all pt-1">
+              <div className="text-[11px] font-mono text-[#16A34A] dark:text-emerald-400 break-all pt-1">
                 QR Ref: {registeredUnit.qr_payload}
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-[#1E2E47]">
             <Button
               variant="secondary"
               onClick={() =>
@@ -226,9 +226,9 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
           )}
 
           {/* Catalog Selector vs New Part Spec */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Part Specification</span>
+              <span className="text-[11px] font-bold text-[#172033] dark:text-slate-200 uppercase tracking-wider">Part Specification</span>
               <label className="flex items-center gap-1.5 text-xs text-[#1E3A5F] font-semibold cursor-pointer">
                 <input
                   type="checkbox"
@@ -402,18 +402,18 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
             </div>
           </div>
 
-          <div className="p-3 bg-slate-50 border border-dashed border-slate-300 rounded-xl flex items-center justify-between gap-3">
+          <div className="p-3 bg-[#F8FAFC] dark:bg-[#17243A] border border-dashed border-slate-300 rounded-xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               {photoPreview ? (
-                <img src={photoPreview} alt="Preview" className="w-11 h-11 rounded-lg object-cover border border-slate-200" />
+                <img src={photoPreview} alt="Preview" className="w-11 h-11 rounded-lg object-cover border border-[#E2E8F0] dark:border-[#24344D]" />
               ) : (
-                <div className="w-11 h-11 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-400">
+                <div className="w-11 h-11 rounded-lg bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-center text-slate-400">
                   <Camera className="w-5 h-5" />
                 </div>
               )}
               <div>
-                <span className="text-xs font-semibold text-slate-800 block">Part Photograph</span>
-                <span className="text-[11px] text-slate-500">{photoFile ? photoFile.name : 'Capture or attach industrial photo (optional)'}</span>
+                <span className="text-xs font-semibold text-[#172033] dark:text-slate-100 block">Part Photograph</span>
+                <span className="text-[11px] text-[#64748B] dark:text-slate-400">{photoFile ? photoFile.name : 'Capture or attach industrial photo (optional)'}</span>
               </div>
             </div>
             <label className="btn btn-sm btn-secondary cursor-pointer">
@@ -423,7 +423,7 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
             </label>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-[#1E2E47]">
             <Button variant="secondary" type="button" onClick={onClose}>
               Cancel
             </Button>

@@ -83,14 +83,30 @@ def build_qr_payload(
     sig = generate_signature(fields_joined, secret)
     return f"{fields_joined}|{sig}"
 
-def parse_and_verify_qr_payload(payload_str: str, secret: str) -> Tuple[Dict[str, Any], bool]:
+def parse_and_verify_qr_payload(
+    payload_str: str,
+    secret: str,
+    previous_secrets=None,
+) -> Tuple[Dict[str, Any], bool]:
     """
     Parses PT2 (opaque signed token) or PT1 (legacy) payload and verifies HMAC-SHA256 signature.
+    ``previous_secrets`` are retired signing secrets that are accepted for verification only so
+    labels printed before a key rotation keep scanning.
     Returns (data_dict, is_valid).
     Raises specific exceptions on malformed format or bad version.
     """
     if not payload_str or not isinstance(payload_str, str):
         raise MalformedPayloadError("Payload must be a non-empty string.")
+    if len(payload_str) > 512:
+        raise MalformedPayloadError("Payload is too long to be a valid QR code.")
+
+    def _signature_matches(body: str, embedded_sig: str) -> bool:
+        if hmac.compare_digest(embedded_sig, generate_signature(body, secret)):
+            return True
+        for previous in previous_secrets or []:
+            if previous and hmac.compare_digest(embedded_sig, generate_signature(body, previous)):
+                return True
+        return False
 
     clean_payload = payload_str.strip()
     parts = clean_payload.split("|")
@@ -107,8 +123,7 @@ def parse_and_verify_qr_payload(payload_str: str, secret: str) -> Tuple[Dict[str
         if not qr_token:
             raise MalformedPayloadError("Empty QR token in PT2 payload.")
         body = f"{SECURE_VERSION_TAG}|{qr_token}"
-        expected_sig = generate_signature(body, secret)
-        is_valid = hmac.compare_digest(embedded_sig, expected_sig)
+        is_valid = _signature_matches(body, embedded_sig)
         return {
             "version": SECURE_VERSION_TAG,
             "qr_token": qr_token,
@@ -126,9 +141,8 @@ def parse_and_verify_qr_payload(payload_str: str, secret: str) -> Tuple[Dict[str
     embedded_signature = parts[11].upper()
 
     fields_joined = "|".join(data_parts)
-    expected_signature = generate_signature(fields_joined, secret)
 
-    is_valid = hmac.compare_digest(embedded_signature, expected_signature)
+    is_valid = _signature_matches(fields_joined, embedded_signature)
 
     try:
         qty = int(data_parts[8])

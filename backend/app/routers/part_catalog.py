@@ -7,24 +7,25 @@ from app.models import PartCatalog, PartUnit, User
 from app.schemas import PartCatalogCreate, PartCatalogUpdate, PartCatalogOut
 from app.rbac import get_current_user, require_admin, require_staff_or_admin
 from app.audit import log_audit
+from app.security.ids import clean_search
 
 router = APIRouter(prefix="/part-catalog", tags=["part-catalog"])
 
 @router.get("", response_model=List[PartCatalogOut])
 def list_part_catalog(
-    search: Optional[str] = Query(None, description="Search part number or name"),
-    material: Optional[str] = Query(None),
-    skip: int = 0,
-    limit: int = 100,
+    search: Optional[str] = Query(None, max_length=100, description="Search part number or name"),
+    material: Optional[str] = Query(None, max_length=100),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
     query = db.query(PartCatalog)
     if search:
-        s = f"%{search.strip()}%"
-        query = query.filter((PartCatalog.part_number.ilike(s)) | (PartCatalog.name.ilike(s)))
+        s = f"%{clean_search(search)}%"
+        query = query.filter((PartCatalog.part_number.ilike(s, escape="\\")) | (PartCatalog.name.ilike(s, escape="\\")))
     if material:
-        query = query.filter(PartCatalog.material.ilike(f"%{material.strip()}%"))
+        query = query.filter(PartCatalog.material.ilike(f"%{clean_search(material)}%", escape="\\"))
     
     items = query.order_by(PartCatalog.part_number).offset(skip).limit(limit).all()
     if not items:

@@ -1,53 +1,107 @@
 const API_BASE = '/api';
 
-export function getAuthToken(): string | null {
-  return localStorage.getItem('token');
+import type { User, UserActivityLogItem, UserDirectoryStats } from '../types';
+
+const CSRF_COOKIE = 'tracker_csrf';
+const CSRF_HEADER = 'X-CSRF-Token';
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Read the CSRF double-submit cookie. The session itself lives in an HttpOnly cookie that
+ * JavaScript can never read; no credential is stored in localStorage or sessionStorage.
+ */
+function readCsrfToken(): string | null {
+  const match = document.cookie.split('; ').find((part) => part.startsWith(`${CSRF_COOKIE}=`));
+  return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : null;
 }
 
-export function setAuthToken(token: string) {
-  localStorage.setItem('token', token);
-}
-
-export function clearAuthToken() {
-  localStorage.removeItem('token');
-  localStorage.removeItem('user');
+/** True when the server rejected the request because a mandatory password change is outstanding. */
+export function isPasswordChangeRequired(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as any).status === 403 &&
+    (error as any).detail === 'PASSWORD_CHANGE_REQUIRED'
+  );
 }
 
 export async function apiRequest<T = any>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = getAuthToken();
+  const method = (options.method || 'GET').toUpperCase();
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers as Record<string, string> || {}),
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  // Every mutating request proves that the page itself initiated it (CSRF double-submit).
+  if (!SAFE_METHODS.has(method)) {
+    const csrf = readCsrfToken();
+    if (csrf && !(CSRF_HEADER in headers)) headers[CSRF_HEADER] = csrf;
   }
 
   const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers,
+    credentials: 'same-origin',
   });
 
   if (response.status === 401) {
-    clearAuthToken();
-    if (window.location.pathname !== '/login' && window.location.pathname !== '/scan/login') {
+    // The session is missing, expired or was revoked: drop any cached profile and return
+    // to the sign-in page (a full navigation also clears in-memory state).
+    try {
+      localStorage.removeItem('user');
+    } catch (e) {}
+    const path = window.location.pathname;
+    const publicPages = [
+      '/',
+      '/login',
+      '/register',
+      '/scan/login',
+      '/reset-password',
+      '/account-suspended',
+    ];
+    if (!publicPages.includes(path)) {
       window.location.href = '/login';
     }
-    throw new Error('Unauthorized');
+    const errPayload = await response.json().catch(() => null);
+    const errDetail = errPayload?.detail ?? errPayload?.message;
+    const errCode = typeof errDetail === 'object' && errDetail !== null ? errDetail.code : undefined;
+    const errMessage =
+      typeof errDetail === 'object' && errDetail !== null && errDetail.message
+        ? errDetail.message
+        : typeof errDetail === 'string'
+        ? errDetail
+        : 'Your session has ended. Please sign in again.';
+    const error: any = new Error(errMessage);
+    error.status = 401;
+    error.code = errCode;
+    error.detail = errDetail;
+    throw error;
   }
 
   if (!response.ok) {
-    let errorMsg = `HTTP Error ${response.status}`;
+    let errorMsg = `Request failed (HTTP ${response.status})`;
+    let detail: any = undefined;
     try {
       const err = await response.json();
-      errorMsg = err.detail || err.message || errorMsg;
+      detail = err.detail ?? err.message;
+      if (typeof detail === 'string') {
+        errorMsg = detail;
+      } else if (Array.isArray(detail)) {
+        errorMsg = detail.map((d: any) => d.msg).filter(Boolean).join('; ') || errorMsg;
+      } else if (detail && typeof detail === 'object') {
+        // Password-policy and structured status errors arrive as { code, message, ... }.
+        errorMsg = [detail.message, ...(detail.violations || [])].filter(Boolean).join(' ') || errorMsg;
+      }
     } catch (e) {}
-    throw new Error(errorMsg);
+    const error: any = new Error(errorMsg);
+    error.status = response.status;
+    error.detail = detail;
+    if (detail && typeof detail === 'object' && detail.code) error.code = detail.code;
+    throw error;
   }
 
   const contentType = response.headers.get('content-type');
@@ -57,17 +111,25 @@ export async function apiRequest<T = any>(
   return response as any;
 }
 
+/** Fetch a binary resource (images, exports) with the current session and wrap it in an object URL. */
 export async function fetchAuthorizedBlobUrl(endpoint: string): Promise<string> {
-  const token = getAuthToken();
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  const res = await fetch(`${API_BASE}${endpoint}`, { credentials: 'same-origin' });
   if (!res.ok) {
     const err = await res.json().catch(() => null);
-    throw new Error(err?.detail || `HTTP Error ${res.status}`);
+    const error: any = new Error(err?.detail || `HTTP Error ${res.status}`);
+    error.status = res.status;
+    throw error;
   }
   const blob = await res.blob();
   return window.URL.createObjectURL(blob);
+}
+
+/**
+ * Open a server-generated PDF in a new tab. The request carries the session cookie, so the
+ * document is delivered only to a signed-in user.
+ */
+export function openAuthorizedPdf(endpoint: string): void {
+  window.open(`${API_BASE}${endpoint}`, '_blank', 'noopener');
 }
 
 // ── 13-TABLE & QR LIFECYCLE API METHODS ────────────────────────────
@@ -85,6 +147,8 @@ export const trackerApi = {
   },
   createBusinessParty: (data: any) =>
     apiRequest('/business-parties', { method: 'POST', body: JSON.stringify(data) }),
+  updateBusinessParty: (id: string, data: any) =>
+    apiRequest(`/business-parties/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
 
   // Part Catalog
   getPartCatalog: (params?: { search?: string }) => {
@@ -94,6 +158,8 @@ export const trackerApi = {
   },
   createPartCatalog: (data: any) =>
     apiRequest('/part-catalog', { method: 'POST', body: JSON.stringify(data) }),
+  updatePartCatalog: (id: string, data: any) =>
+    apiRequest(`/part-catalog/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
 
   // Part Units (Serialized QR Traceability)
   getPartUnits: (params?: { catalog_id?: string; location_id?: string; status?: string; search?: string }) => {
@@ -142,9 +208,7 @@ export const trackerApi = {
     if (params?.reason) qs.append('reason', params.reason);
     if (params?.width_mm) qs.append('width_mm', String(params.width_mm));
     if (params?.height_mm) qs.append('height_mm', String(params.height_mm));
-    const url = await fetchAuthorizedBlobUrl(`/part-units/${encodeURIComponent(uid)}/label.pdf?${qs.toString()}`);
-    window.open(url, '_blank');
-    return url;
+    openAuthorizedPdf(`/part-units/${encodeURIComponent(uid)}/label.pdf?${qs.toString()}`);
   },
   getQrPreviewUrl: (uid: string) => fetchAuthorizedBlobUrl(`/part-units/${encodeURIComponent(uid)}/qr.png`),
 
@@ -166,18 +230,44 @@ export const trackerApi = {
   },
 
   // Authorized Downloads (Challan PDF & Reports)
+  getOutwardChallanPdfBlobUrl: (dcId: string) =>
+    fetchAuthorizedBlobUrl(`/outward-dcs/${encodeURIComponent(dcId)}/challan.pdf`),
   openOutwardChallanPdf: async (dcId: string) => {
-    const url = await fetchAuthorizedBlobUrl(`/outward-dcs/${encodeURIComponent(dcId)}/challan.pdf`);
-    window.open(url, '_blank');
-    return url;
+    openAuthorizedPdf(`/outward-dcs/${encodeURIComponent(dcId)}/challan.pdf`);
   },
-  exportReport: async (reportType: string, format: 'csv' | 'xlsx' | 'pdf') => {
-    const url = await fetchAuthorizedBlobUrl(
-      `/reports/export?report_type=${encodeURIComponent(reportType)}&format=${encodeURIComponent(format)}`
-    );
+  getReportPreview: (
+    reportType: string,
+    filters?: { date_from?: string; date_to?: string; location_id?: string }
+  ) => {
+    const qs = new URLSearchParams({ report_type: reportType, format: 'json' });
+    if (filters?.date_from) qs.append('date_from', filters.date_from);
+    if (filters?.date_to) qs.append('date_to', filters.date_to);
+    if (filters?.location_id) qs.append('location_id', filters.location_id);
+    return apiRequest(`/reports/export?${qs.toString()}`);
+  },
+  getReportPdfBlobUrl: (
+    reportType: string,
+    filters?: { date_from?: string; date_to?: string; location_id?: string }
+  ) => {
+    const qs = new URLSearchParams({ report_type: reportType, format: 'pdf' });
+    if (filters?.date_from) qs.append('date_from', filters.date_from);
+    if (filters?.date_to) qs.append('date_to', filters.date_to);
+    if (filters?.location_id) qs.append('location_id', filters.location_id);
+    return fetchAuthorizedBlobUrl(`/reports/export?${qs.toString()}`);
+  },
+  exportReport: async (
+    reportType: string,
+    format: 'csv' | 'xlsx' | 'pdf',
+    filters?: { date_from?: string; date_to?: string; location_id?: string }
+  ) => {
+    const qs = new URLSearchParams({ report_type: reportType, format });
+    if (filters?.date_from) qs.append('date_from', filters.date_from);
+    if (filters?.date_to) qs.append('date_to', filters.date_to);
+    if (filters?.location_id) qs.append('location_id', filters.location_id);
+    const url = await fetchAuthorizedBlobUrl(`/reports/export?${qs.toString()}`);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `parttrace_${reportType}_${new Date().toISOString().slice(0, 10)}.${format}`;
+    a.download = `tracker_${reportType}_${new Date().toISOString().slice(0, 10)}.${format}`;
     a.click();
     return url;
   },
@@ -231,4 +321,138 @@ export const trackerApi = {
   },
   getStockSummary: () =>
     apiRequest('/stock-movements/summary')
+};
+
+// ── ACCOUNT & SESSION API ───────────────────────────────────────────
+export const authApi = {
+  adminCount: () =>
+    apiRequest<{ admin_count: number; admin_limit: number; admin_registration_available: boolean }>('/auth/admin-count'),
+  register: (payload: {
+    full_name: string;
+    email: string;
+    phone: string;
+    password: string;
+    confirm_password: string;
+    designation: string;
+    work_location: string;
+    role: 'admin' | 'operator' | 'viewer';
+    company_name?: string;
+    department?: string;
+    employee_id?: string;
+    company_responsibility?: string;
+  }) =>
+    apiRequest<{
+      user: User;
+      role: string;
+      account_status: 'active';
+      message: string;
+    }>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  login: (username: string, password: string) =>
+    apiRequest<{ user: User; must_change_password: boolean }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => apiRequest<User>('/auth/me'),
+  getProfile: () =>
+    apiRequest<{
+      user: User;
+      permissions: Array<{ permission: string; description: string }>;
+    }>('/auth/profile'),
+  updateProfile: (payload: {
+    full_name?: string;
+    phone?: string;
+    department?: string;
+    designation?: string;
+    company_responsibility?: string;
+    work_location?: string;
+  }) =>
+    apiRequest<User>('/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  logout: () => apiRequest('/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiRequest('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    }),
+  forgotPassword: (username: string) =>
+    apiRequest<{ message: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ username }),
+    }),
+  resetPassword: (token: string, newPassword: string) =>
+    apiRequest('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, new_password: newPassword }),
+    }),
+};
+
+// ── ADMINISTRATOR: USER DIRECTORY, ACTIVITY & SECURITY ────────────────
+export const usersAdminApi = {
+  getDirectory: (params?: { search?: string; role?: string; status?: string; department?: string; skip?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.append('search', params.search);
+    if (params?.role) qs.append('role', params.role);
+    if (params?.status) qs.append('status', params.status);
+    if (params?.department) qs.append('department', params.department);
+    if (params?.skip !== undefined) qs.append('skip', String(params.skip));
+    if (params?.limit !== undefined) qs.append('limit', String(params.limit));
+    const query = qs.toString();
+    return apiRequest<{ total: number; items: User[]; stats: UserDirectoryStats; departments: string[] }>(
+      `/users/directory${query ? `?${query}` : ''}`
+    );
+  },
+  getAdminCount: () =>
+    apiRequest<{ admin_count: number; admin_limit: number; available: boolean }>('/users/admin-count'),
+  getUserDetail: (userId: string) =>
+    apiRequest<{ user: User; recent_activity: UserActivityLogItem[] }>(
+      `/users/${encodeURIComponent(userId)}`
+    ),
+  suspendUser: (userId: string) =>
+    apiRequest<{ message: string; user: User }>(`/users/${encodeURIComponent(userId)}/suspend`, { method: 'POST' }),
+  activateUser: (userId: string) =>
+    apiRequest<{ message: string; user: User }>(`/users/${encodeURIComponent(userId)}/activate`, { method: 'POST' }),
+  getActivityLogs: (params?: { user_id?: string; module?: string; action?: string; skip?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.user_id) qs.append('user_id', params.user_id);
+    if (params?.module) qs.append('module', params.module);
+    if (params?.action) qs.append('action', params.action);
+    if (params?.skip !== undefined) qs.append('skip', String(params.skip));
+    if (params?.limit !== undefined) qs.append('limit', String(params.limit));
+    const query = qs.toString();
+    return apiRequest<{ total: number; items: UserActivityLogItem[] }>(
+      `/users/activity-logs${query ? `?${query}` : ''}`
+    );
+  },
+  getRolePermissions: () =>
+    apiRequest<Record<string, Array<{ permission: string; description: string }>>>('/users/role-permissions'),
+};
+
+// ── ADMINISTRATOR: USER ACCOUNT RECOVERY & SECURITY LOG ──────────────
+export const securityApi = {
+  issuePasswordReset: (userId: string) =>
+    apiRequest<{ reset_token: string; expires_in_minutes: number; message: string }>(
+      `/users/${encodeURIComponent(userId)}/password-reset`,
+      { method: 'POST' }
+    ),
+  unlockAccount: (userId: string) =>
+    apiRequest(`/users/${encodeURIComponent(userId)}/unlock`, { method: 'POST' }),
+  getSecurityEvents: (params?: { event_type?: string; outcome?: string; username?: string; date_from?: string; date_to?: string; skip?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.event_type) qs.append('event_type', params.event_type);
+    if (params?.outcome) qs.append('outcome', params.outcome);
+    if (params?.username) qs.append('username', params.username);
+    if (params?.date_from) qs.append('date_from', params.date_from);
+    if (params?.date_to) qs.append('date_to', params.date_to);
+    if (params?.skip) qs.append('skip', String(params.skip));
+    if (params?.limit) qs.append('limit', String(params.limit));
+    const query = qs.toString();
+    return apiRequest(`/security/events${query ? `?${query}` : ''}`);
+  },
+  getSecurityEventTypes: () => apiRequest('/security/event-types'),
+  getLoginActivity: (limit = 25) => apiRequest(`/security/login-activity?limit=${limit}`),
 };

@@ -1,3 +1,4 @@
+from tests.fixtures import TEST_PASSWORDS as P
 import pytest
 import uuid
 from fastapi.testclient import TestClient
@@ -13,8 +14,8 @@ def setup_db():
     seed_database()
 
 def test_idempotent_offline_sync():
-    r_op = client.post("/api/auth/login", json={"username": "operator1", "password": "1234"})
-    token = r_op.json()["access_token"]
+    r_op = client.post("/api/auth/login", json={"username": "operator1", "password": P["operator1"]})
+    token = r_op.cookies.get("tracker_session")
     header = {"Authorization": f"Bearer {token}"}
 
     client_event_id = str(uuid.uuid4())

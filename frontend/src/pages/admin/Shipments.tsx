@@ -36,13 +36,13 @@ export const Shipments: React.FC = () => {
   const [creating, setCreating] = useState(false);
   const [selectedPartIds, setSelectedPartIds] = useState<string[]>([]);
   const [formData, setFormData] = useState({
-    from_location: 'PLANT-1',
-    to_location: 'WH-CENTRAL',
+    from_location: '',
+    to_location: '',
     vehicle_number: '',
     driver_name: '',
     driver_phone: '',
     transporter: '',
-    gst_number: '27AABCP1234F1Z5',
+    gst_number: '',
     eway_bill_number: '',
     remarks: ''
   });
@@ -63,6 +63,13 @@ export const Shipments: React.FC = () => {
     try {
       const locs = await apiRequest<Location[]>('/locations');
       setLocations(locs);
+      if (locs.length > 0) {
+        setFormData(prev => ({
+          ...prev,
+          from_location: prev.from_location || locs[0].id,
+          to_location: prev.to_location || (locs[1]?.id || locs[0].id)
+        }));
+      }
       const parts = await apiRequest<Part[]>('/parts?status=In Stock');
       setAvailableParts(parts);
     } catch (e) {}
@@ -92,13 +99,13 @@ export const Shipments: React.FC = () => {
       setShowModal(false);
       setSelectedPartIds([]);
       setFormData({
-        from_location: 'PLANT-1',
-        to_location: 'WH-CENTRAL',
+        from_location: locations[0]?.id || '',
+        to_location: locations[1]?.id || locations[0]?.id || '',
         vehicle_number: '',
         driver_name: '',
         driver_phone: '',
         transporter: '',
-        gst_number: '27AABCP1234F1Z5',
+        gst_number: '',
         eway_bill_number: '',
         remarks: ''
       });

@@ -230,8 +230,8 @@ export const ScanHome: React.FC = () => {
                 }}
                 className={`p-2.5 rounded-lg border text-left transition flex items-start gap-2.5 ${
                   active
-                    ? 'bg-[#0F172A] text-white border-[#0F172A] shadow-sm'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-[#17243A] dark:bg-[#2563EB] text-white border-[#17243A] dark:border-[#2563EB] shadow-sm'
+                    : 'bg-[#F8FAFC] dark:bg-[#17243A] text-[#172033] dark:text-slate-200 border-[#E2E8F0] dark:border-[#24344D] hover:bg-slate-100 dark:hover:bg-[#1E2E4A]'
                 }`}
               >
                 <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${active ? 'text-sky-300' : 'text-slate-500'}`} />
@@ -285,8 +285,8 @@ export const ScanHome: React.FC = () => {
           <Section title="Operational Shortcuts" subtitle="Quick shop-floor tools">
             <div className="p-3.5 space-y-2">
               {[
-                { to: '/scan/batch', icon: Truck, title: 'Batch Consignment Mode', sub: 'Scan Challan QR for bulk receipt' },
-                { to: '/scan/my-history', icon: History, title: 'My Scan & Event Log', sub: 'Audit your recent transactions' },
+                { to: '/operations/parts', icon: Package, title: 'Parts & UID Lookup', sub: 'Browse registered units & passports' },
+                { to: '/operations/labels', icon: QrCode, title: 'Thermal Label Generator', sub: 'Print 50×30mm & 75×50mm QR tags' },
                 { to: '/operations/inward', icon: ArrowDownLeft, title: 'Inward Receiving DCs', sub: 'Receive vendor deliveries' },
                 { to: '/operations/outward', icon: ArrowUpRight, title: 'Outward Dispatch DCs', sub: 'Allocate units to outbound challan' },
               ].map((s) => {
@@ -296,15 +296,15 @@ export const ScanHome: React.FC = () => {
                     key={s.to}
                     type="button"
                     onClick={() => navigate(s.to)}
-                    className="w-full p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-left transition"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] hover:bg-slate-100 dark:hover:bg-[#1E2E4A] flex items-center justify-between text-left transition"
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="p-2 rounded-md bg-white border border-slate-200 text-[#0F172A]">
+                      <div className="p-2 rounded-md bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] text-[#2563EB]">
                         <Icon className="w-4 h-4" />
                       </div>
                       <div>
-                        <span className="text-xs font-bold text-slate-900 block">{s.title}</span>
-                        <span className="text-[11px] text-slate-500">{s.sub}</span>
+                        <span className="text-xs font-bold text-[#172033] dark:text-white block">{s.title}</span>
+                        <span className="text-[11px] text-[#64748B] dark:text-slate-400">{s.sub}</span>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />

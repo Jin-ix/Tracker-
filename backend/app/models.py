@@ -1,7 +1,7 @@
 import enum
 import datetime
 from sqlalchemy import (
-    Column, String, Integer, DateTime, Boolean, ForeignKey, JSON, Index, event
+    Column, String, Integer, DateTime, Boolean, ForeignKey, JSON, Index, UniqueConstraint, event
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -12,6 +12,10 @@ class UserRole(str, enum.Enum):
     OPERATOR = "operator"
     STAFF = "staff"
     VIEWER = "viewer"
+
+class AccountStatus(str, enum.Enum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
 
 class BusinessPartyType(str, enum.Enum):
     CLIENT = "client"
@@ -78,13 +82,29 @@ class User(Base):
 
     id = Column(String(50), primary_key=True)
     name = Column(String(100), nullable=False)
+    full_name = Column(String(120), nullable=True)
     username = Column(String(50), unique=True, index=True, nullable=False)
+    email = Column(String(150), unique=True, index=True, nullable=True)
+    phone = Column(String(40), nullable=True)
+    employee_id = Column(String(60), unique=True, index=True, nullable=True)
+    company_name = Column(String(150), nullable=True)
+    department = Column(String(100), nullable=True)
+    designation = Column(String(100), nullable=True)
+    company_responsibility = Column(String(200), nullable=True)
+    work_location = Column(String(150), nullable=True)
     password_hash = Column(String(255), nullable=False)
-    role = Column(String(20), nullable=False, default=UserRole.STAFF.value)
+    role = Column(String(20), nullable=False, default=UserRole.OPERATOR.value)
+    account_status = Column(String(20), nullable=False, default=AccountStatus.ACTIVE.value, server_default="active", index=True)
     assigned_locations = Column(JSON, default=list) # e.g. ["PLANT-1", "WH-CENTRAL"]
     active = Column(Boolean, default=True)
     last_login = Column(DateTime, nullable=True)
+    # Session security: tokens carry the version they were issued under; bumping this value
+    # invalidates every existing session for the account (password change, role change, ...).
+    token_version = Column(Integer, nullable=False, default=0, server_default="0")
+    must_change_password = Column(Boolean, nullable=False, default=False, server_default="false")
+    password_changed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=True)
 
 # ── 2. BUSINESS PARTIES (CLIENTS / VENDORS / BOTH) ───────────────────
 class BusinessParty(Base):
@@ -497,6 +517,84 @@ class SystemSetting(Base):
     description = Column(String(255), nullable=True)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
 
+
+# ── SECURITY TABLES ──────────────────────────────────────────────────
+class SecurityLog(Base):
+    """APPEND-ONLY TABLE. Updates and Deletions are forbidden."""
+    __tablename__ = "security_log"
+    __table_args__ = (
+        Index("ix_security_log_lookup", "event_type", "username", "timestamp"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_type = Column(String(50), nullable=False, index=True)
+    outcome = Column(String(20), nullable=False) # success | failure | denied
+    user_id = Column(String(50), nullable=True, index=True)
+    username = Column(String(100), nullable=True)
+    ip_address = Column(String(64), nullable=True, index=True)
+    resource_type = Column(String(50), nullable=True) # HTTP method for API events, or entity name
+    resource_id = Column(String(200), nullable=True) # request path, or entity id
+    detail = Column(String(500), nullable=True)
+    timestamp = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+
+    id = Column(String(50), primary_key=True)
+    user_id = Column(String(50), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False) # SHA-256 of the one-time token
+    requested_by = Column(String(50), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    purpose = Column(String(20), nullable=False, default="admin_reset") # admin_reset | self_request
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+class RevokedToken(Base):
+    """Individual access tokens revoked by logout; expired rows are safe to prune."""
+    __tablename__ = "revoked_tokens"
+
+    jti = Column(String(64), primary_key=True)
+    user_id = Column(String(50), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    revoked_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class UserActivityLog(Base):
+    """APPEND-ONLY TABLE. User operational & authentication activity trail."""
+    __tablename__ = "user_activity_logs"
+    __table_args__ = (
+        Index("ix_user_activity_lookup", "user_id", "module", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String(50), nullable=True, index=True)
+    action = Column(String(80), nullable=False, index=True)
+    module = Column(String(80), nullable=False, index=True)
+    record_id = Column(String(100), nullable=True)
+    detail = Column(String(500), nullable=True)
+    ip_address = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+    user = relationship(
+        "User",
+        primaryjoin="UserActivityLog.user_id == User.id",
+        foreign_keys="[UserActivityLog.user_id]",
+        viewonly=True,
+    )
+
+
+class RolePermission(Base):
+    """Maintainable RBAC role-to-permission mapping."""
+    __tablename__ = "role_permissions"
+    __table_args__ = (
+        UniqueConstraint("role", "permission", name="uq_role_permission"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    role = Column(String(20), nullable=False, index=True)
+    permission = Column(String(100), nullable=False)
+    description = Column(String(255), nullable=True)
+
 # ── ORM EVENT LISTENERS ENFORCING APPEND-ONLY RULES ───────────────────
 @event.listens_for(ScanEvent, "before_update")
 def block_scanevent_update(mapper, connection, target):
@@ -521,3 +619,19 @@ def block_stockmovement_update(mapper, connection, target):
 @event.listens_for(StockMovement, "before_delete")
 def block_stockmovement_delete(mapper, connection, target):
     raise PermissionError("Table 'stock_movements' is strictly append-only. DELETE operations are forbidden.")
+
+@event.listens_for(SecurityLog, "before_update")
+def block_securitylog_update(mapper, connection, target):
+    raise PermissionError("Table 'security_log' is strictly append-only. UPDATE operations are forbidden.")
+
+@event.listens_for(SecurityLog, "before_delete")
+def block_securitylog_delete(mapper, connection, target):
+    raise PermissionError("Table 'security_log' is strictly append-only. DELETE operations are forbidden.")
+
+@event.listens_for(UserActivityLog, "before_update")
+def block_user_activity_update(mapper, connection, target):
+    raise PermissionError("Table 'user_activity_logs' is strictly append-only. UPDATE operations are forbidden.")
+
+@event.listens_for(UserActivityLog, "before_delete")
+def block_user_activity_delete(mapper, connection, target):
+    raise PermissionError("Table 'user_activity_logs' is strictly append-only. DELETE operations are forbidden.")

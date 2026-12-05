@@ -45,33 +45,33 @@ interface MovementTimelineProps {
 
 const EVENT_CONFIG: Record<string, { badge: string; dot: string; icon: React.ComponentType<{ className?: string }> }> = {
   INWARD: {
-    badge: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    dot: 'bg-emerald-600 ring-emerald-100',
+    badge: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-400/30',
+    dot: 'bg-[#16A34A] ring-emerald-100 dark:ring-emerald-950',
     icon: ArrowDownLeft,
   },
   OUTWARD: {
-    badge: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-    dot: 'bg-indigo-600 ring-indigo-100',
+    badge: 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-400/30',
+    dot: 'bg-indigo-600 ring-indigo-100 dark:ring-indigo-950',
     icon: ArrowUpRight,
   },
   RETURN: {
-    badge: 'bg-sky-50 text-sky-800 border-sky-200',
-    dot: 'bg-sky-600 ring-sky-100',
+    badge: 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-400/30',
+    dot: 'bg-[#2563EB] ring-blue-100 dark:ring-blue-950',
     icon: RotateCcw,
   },
   INSPECTION: {
-    badge: 'bg-amber-50 text-amber-800 border-amber-200',
-    dot: 'bg-amber-600 ring-amber-100',
+    badge: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-400/30',
+    dot: 'bg-[#D97706] ring-amber-100 dark:ring-amber-950',
     icon: ShieldCheck,
   },
   TRANSFER: {
-    badge: 'bg-slate-100 text-[#0F172A] border-slate-300',
-    dot: 'bg-[#0F172A] ring-slate-200',
+    badge: 'bg-slate-100 text-[#172033] border-slate-300 dark:bg-[#17243A] dark:text-slate-200 dark:border-[#24344D]',
+    dot: 'bg-[#17243A] ring-slate-200 dark:ring-slate-800',
     icon: MapPin,
   },
   ADJUSTMENT: {
-    badge: 'bg-orange-50 text-orange-800 border-orange-200',
-    dot: 'bg-orange-600 ring-orange-100',
+    badge: 'bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-400/30',
+    dot: 'bg-orange-600 ring-orange-100 dark:ring-orange-950',
     icon: Sliders,
   },
 };
@@ -145,12 +145,12 @@ export const MovementTimeline: React.FC<MovementTimelineProps> = ({
           No chronological movement events found for current filter criteria.
         </div>
       ) : (
-        <div className="relative pl-6 space-y-3 before:content-[''] before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-px before:bg-slate-200">
+        <div className="relative pl-6 space-y-3 before:content-[''] before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-px before:bg-[#E2E8F0] dark:before:bg-[#24344D]">
           {events.map((ev) => {
             const mType = (ev.movement_type || '').toUpperCase();
             const cfg = EVENT_CONFIG[mType] || {
-              badge: 'bg-slate-100 text-slate-700 border-slate-200',
-              dot: 'bg-slate-500 ring-slate-100',
+              badge: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+              dot: 'bg-slate-500 ring-slate-100 dark:ring-slate-900',
               icon: Clock,
             };
             const Icon = cfg.icon;
@@ -163,41 +163,41 @@ export const MovementTimeline: React.FC<MovementTimelineProps> = ({
                   <Icon className="w-3 h-3" />
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-lg p-3 hover:border-slate-300 transition text-xs space-y-1.5">
+                <div className="bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg p-3 hover:border-slate-300 dark:hover:border-slate-600 transition text-xs space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold uppercase ${cfg.badge}`}>
                         {ev.movement_type}
                       </span>
                       {ev.reference_id && (
-                        <span className="text-[11px] font-mono bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded border border-slate-200 font-semibold">
+                        <span className="text-[11px] font-mono bg-slate-100 dark:bg-[#17243A] text-[#172033] dark:text-slate-200 px-1.5 py-0.5 rounded border border-[#E2E8F0] dark:border-[#24344D] font-semibold">
                           {ev.reference_id}
                         </span>
                       )}
                       {ev.is_adjustment && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-400/30 px-1.5 py-0.5 rounded">
                           <AlertTriangle className="w-3 h-3" />
                           Exception / Adjustment
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] font-mono text-slate-500 tabular-nums">{ev.timestamp}</span>
+                    <span className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums">{ev.timestamp}</span>
                   </div>
 
                   {!compact && (
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#64748B] dark:text-slate-400">
                       {(ev.from_location || ev.to_location) && (
                         <span>
-                          Route: <strong className="text-slate-800">{ev.from_location || '—'}</strong> →{' '}
-                          <strong className="text-[#0F172A]">{ev.to_location || '—'}</strong>
+                          Route: <strong className="text-[#172033] dark:text-slate-200">{ev.from_location || '—'}</strong> →{' '}
+                          <strong className="text-[#172033] dark:text-white">{ev.to_location || '—'}</strong>
                         </span>
                       )}
                       <span>
-                        Qty: <strong className="font-mono text-slate-900 tabular-nums">{ev.quantity || 1}</strong>
+                        Qty: <strong className="font-mono text-[#172033] dark:text-white tabular-nums">{ev.quantity || 1}</strong>
                       </span>
                       {ev.condition && (
                         <span>
-                          Condition: <strong className="text-slate-800">{ev.condition}</strong>
+                          Condition: <strong className="text-[#172033] dark:text-slate-200">{ev.condition}</strong>
                         </span>
                       )}
                       {ev.after_status && (
@@ -209,10 +209,10 @@ export const MovementTimeline: React.FC<MovementTimelineProps> = ({
                     </div>
                   )}
 
-                  <div className="text-[11px] text-slate-500">
-                    Performed by <strong className="text-slate-800">{ev.performed_by || 'System'}</strong>
-                    {ev.purpose && ` • Purpose: ${ev.purpose}`}
-                    {ev.adjustment_reason && ` • Reason: ${ev.adjustment_reason}`}
+                  <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                    Performed by <strong className="text-[#172033] dark:text-slate-200">{ev.performed_by || 'System'}</strong>
+                    {ev.purpose && ` · Purpose: ${ev.purpose}`}
+                    {ev.adjustment_reason && ` · Reason: ${ev.adjustment_reason}`}
                     {ev.notes && ` — ${ev.notes}`}
                   </div>
                 </div>

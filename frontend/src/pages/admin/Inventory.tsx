@@ -142,10 +142,10 @@ export const Inventory: React.FC = () => {
             const inStockPct = totalAtLoc > 0 ? Math.round((inStock / totalAtLoc) * 100) : 0;
 
             return (
-              <div key={loc.location_id} className="card p-4 hover:shadow-card-md hover:border-slate-300 transition-all flex flex-col justify-between">
+              <div key={loc.location_id} className="card p-4 hover:border-slate-300 dark:hover:border-slate-600 transition-colors flex flex-col justify-between">
                 <div>
                   <div className="flex items-start justify-between gap-3 mb-2">
-                    <span className="font-mono text-[11px] font-bold text-[#0F172A] bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                    <span className="font-mono text-[11px] font-bold text-[#172033] dark:text-slate-100 bg-slate-100 dark:bg-[#17243A] px-2 py-0.5 rounded border border-[#E2E8F0] dark:border-[#24344D]">
                       {loc.location_id}
                     </span>
                     <span className="badge badge-slate text-[10px] uppercase font-bold">
@@ -153,49 +153,50 @@ export const Inventory: React.FC = () => {
                     </span>
                   </div>
 
-                  <h3 className="font-bold text-slate-900 text-sm">{loc.location_name}</h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{loc.address || 'Active tracked facility'}</p>
+                  <h3 className="font-bold text-[#172033] dark:text-white text-sm">{loc.location_name}</h3>
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5 line-clamp-1">{loc.address || 'Active tracked facility'}</p>
 
                   <div className="mt-3.5 space-y-1">
                     <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">Available Share</span>
-                      <span className="font-mono font-bold text-slate-800 tabular-nums">
+                      <span className="text-[#64748B] dark:text-slate-400">Available Share</span>
+                      <span className="font-mono font-bold text-[#172033] dark:text-slate-100 tabular-nums">
                         {inStockPct}% ({inStock} / {totalAtLoc})
                       </span>
                     </div>
-                    <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden flex">
-                      <div className="bg-emerald-600 h-1.5" style={{ width: `${inStockPct}%` }} />
+                    <div className="w-full bg-slate-100 dark:bg-[#17243A] rounded-full h-1.5 overflow-hidden flex">
+                      <div className="bg-[#16A34A] h-1.5" style={{ width: `${inStockPct}%` }} />
                       <div
-                        className="bg-red-600 h-1.5"
+                        className="bg-[#DC2626] h-1.5"
                         style={{ width: `${totalAtLoc > 0 ? (rejected / totalAtLoc) * 100 : 0}%` }}
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2 mt-3.5 pt-3 border-t border-slate-100 text-center">
+                  <div className="grid grid-cols-4 gap-2 mt-3.5 pt-3 border-t border-slate-100 dark:border-[#1E2E47] text-center">
                     <div>
-                      <span className="text-[10px] text-slate-400 block">Avail</span>
-                      <span className="font-mono font-bold text-emerald-700 text-xs tabular-nums">{inStock}</span>
+                      <span className="text-[10px] text-[#64748B] dark:text-slate-400 block">Avail</span>
+                      <span className="font-mono font-bold text-[#16A34A] dark:text-emerald-400 text-xs tabular-nums">{inStock}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block">Transit</span>
-                      <span className="font-mono font-bold text-indigo-700 text-xs tabular-nums">{inTransit}</span>
+                      <span className="text-[10px] text-[#64748B] dark:text-slate-400 block">Transit</span>
+                      <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 text-xs tabular-nums">{inTransit}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block">Recvd</span>
-                      <span className="font-mono font-bold text-sky-700 text-xs tabular-nums">{received}</span>
+                      <span className="text-[10px] text-[#64748B] dark:text-slate-400 block">Recvd</span>
+                      <span className="font-mono font-bold text-[#2563EB] dark:text-blue-400 text-xs tabular-nums">{received}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block">Rej/Quar</span>
-                      <span className="font-mono font-bold text-red-700 text-xs tabular-nums">{rejected}</span>
+                      <span className="text-[10px] text-[#64748B] dark:text-slate-400 block">Rej/Quar</span>
+                      <span className="font-mono font-bold text-[#DC2626] dark:text-red-400 text-xs tabular-nums">{rejected}</span>
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center justify-between">
+                <div className="mt-3.5 pt-2.5 border-t border-slate-100 dark:border-[#1E2E47] flex items-center justify-between">
                   <button
+                    type="button"
                     onClick={() => navigate(`${basePath}/parts?location=${encodeURIComponent(loc.location_id)}`)}
-                    className="text-xs font-semibold text-[#1E3A5F] hover:text-[#0F172A] flex items-center gap-1"
+                    className="text-xs font-semibold text-[#2563EB] dark:text-blue-400 hover:underline flex items-center gap-1"
                   >
                     <span>Inspect Facility Stock</span>
                     <ArrowRight className="w-3.5 h-3.5" />

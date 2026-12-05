@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 interface ProtectedRouteProps {
@@ -7,11 +7,19 @@ interface ProtectedRouteProps {
   redirectPath?: string;
 }
 
+/** Where each role lands after signing in. */
+export const homeFor = (role: string): string => {
+  if (role === 'operator' || role === 'staff') return '/operations';
+  if (role === 'viewer') return '/viewer/dashboard';
+  return '/admin/dashboard';
+};
+
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   allowedRoles,
   redirectPath = '/login'
 }) => {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -25,13 +33,18 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to={redirectPath} replace />;
   }
 
+  if (user.account_status === 'suspended' || user.active === false) {
+    return <Navigate to="/account-suspended" replace />;
+  }
+
+  // A mandatory password change is enforced by the server on every other endpoint; keep the
+  // user on the password screen instead of showing failing pages.
+  if (user.must_change_password && location.pathname !== '/change-password') {
+    return <Navigate to="/change-password" replace />;
+  }
+
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    // If operator or staff attempts to access unauthorized admin portal, redirect to /operations
-    if (user.role === 'operator' || user.role === 'staff') {
-      return <Navigate to="/operations" replace />;
-    }
-    // If viewer or admin is on an unauthorized route, redirect to /admin
-    return <Navigate to="/admin" replace />;
+    return <Navigate to="/unauthorized" replace />;
   }
 
   return <Outlet />;

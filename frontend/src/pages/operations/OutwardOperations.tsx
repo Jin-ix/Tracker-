@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight, Plus, RefreshCw, Eye, CheckCircle2,
   AlertTriangle, Building, Download, ChevronRight, Boxes,
@@ -9,7 +9,7 @@ import { trackerApi } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
-  PageHeader, DataTable, DataTableColumn, StatusBadge, Button, Modal
+  PageHeader, DataTable, DataTableColumn, StatusBadge, Button, Modal, ConfirmDialog
 } from '../../components/ui';
 import type { BusinessParty, PartCatalog, Attachment } from '../../types';
 
@@ -17,14 +17,22 @@ export const OutwardOperations: React.FC = () => {
   const { user, selectedLocation } = useAuth();
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
+  const isViewer = user?.role === 'viewer';
+  const canWrite = user?.role === 'admin' || user?.role === 'staff' || user?.role === 'operator';
+  const canViewAllFacilities = isAdmin || isViewer;
   const assignedFacility = user?.assigned_locations?.[0] || 'PLANT-1';
-  const defaultFacility = isAdmin
+  const defaultFacility = canViewAllFacilities
     ? (selectedLocation && selectedLocation !== 'ALL' ? selectedLocation : 'ALL')
     : (selectedLocation && selectedLocation !== 'ALL' ? selectedLocation : assignedFacility);
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [facilityFilter, setFacilityFilter] = useState<string>(defaultFacility);
   const [statusFilter, setStatusFilter] = useState<string>('');
-  const [locations, setLocations] = useState<string[]>(['PLANT-1', 'PLANT-2', 'WH-CENTRAL', 'CLIENT-SITE']);
+  const [partyFilter, setPartyFilter] = useState<string>('');
+  const [dateFilter, setDateFilter] = useState<string>('');
+  const [locations, setLocations] = useState<string[]>([]);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  const [loadingPdfPreview, setLoadingPdfPreview] = useState(false);
 
   const [dcs, setDcs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +59,7 @@ export const OutwardOperations: React.FC = () => {
   const [newVehicle, setNewVehicle] = useState('');
   const [newTransporter, setNewTransporter] = useState('');
   const [newDriver, setNewDriver] = useState('');
+  const [newEway, setNewEway] = useState('');
   const [newItems, setNewItems] = useState<any[]>([
     { catalog_id: '', requested_quantity: 1, item_purpose: '', remarks: '' }
   ]);
@@ -66,16 +75,17 @@ export const OutwardOperations: React.FC = () => {
   const [allocError, setAllocError] = useState<string | null>(null);
   const [allocSuccess, setAllocSuccess] = useState<string | null>(null);
   const [allocSubmitting, setAllocSubmitting] = useState(false);
+  const [pendingDispatchUnit, setPendingDispatchUnit] = useState<any | null>(null);
 
   useEffect(() => {
     if (selectedLocation) {
-      if (isAdmin) {
+      if (canViewAllFacilities) {
         setFacilityFilter(selectedLocation);
       } else if (selectedLocation !== 'ALL') {
         setFacilityFilter(selectedLocation);
       }
     }
-  }, [selectedLocation, isAdmin]);
+  }, [selectedLocation, canViewAllFacilities]);
 
   useEffect(() => {
     trackerApi.getLocations()
@@ -208,6 +218,7 @@ export const OutwardOperations: React.FC = () => {
         vehicle_number: newVehicle.trim() || undefined,
         transporter: newTransporter.trim() || undefined,
         driver_name: newDriver.trim() || undefined,
+        eway_bill_number: newEway.trim() || undefined,
         items: validItems.map((i) => ({
           catalog_id: i.catalog_id,
           requested_quantity: Number(i.requested_quantity),
@@ -225,6 +236,7 @@ export const OutwardOperations: React.FC = () => {
       setNewVehicle('');
       setNewTransporter('');
       setNewDriver('');
+      setNewEway('');
       setNewItems([{ catalog_id: catalogue[0]?.id || '', requested_quantity: 1, item_purpose: '', remarks: '' }]);
       await loadData();
       await handleOpenDCDetail(res.id);
@@ -289,7 +301,7 @@ export const OutwardOperations: React.FC = () => {
       return;
     }
 
-    await handleAllocateUnit(match);
+    setPendingDispatchUnit(match);
     setQrScanInput('');
   };
 
@@ -300,6 +312,40 @@ export const OutwardOperations: React.FC = () => {
       toast.error(err.message || 'Failed to generate Delivery Challan PDF');
     }
   };
+
+  const handlePreviewPDF = async (dcId: string) => {
+    setLoadingPdfPreview(true);
+    try {
+      const url = await trackerApi.getOutwardChallanPdfBlobUrl(dcId);
+      setPdfPreviewUrl(url);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to preview Delivery Challan PDF');
+    } finally {
+      setLoadingPdfPreview(false);
+    }
+  };
+
+  useEffect(() => {
+    if (searchParams.get('new') === '1' && canWrite && !loading) {
+      setCreateError(null);
+      setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
+      if (parties.length > 0 && !newVendorId) setNewVendorId(parties[0].id);
+      if (catalogue.length > 0 && !newItems[0]?.catalog_id) {
+        setNewItems([{ catalog_id: catalogue[0].id, requested_quantity: 1, item_purpose: 'Subcontract Machining', remarks: '' }]);
+      }
+      setShowCreateModal(true);
+      searchParams.delete('new');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, canWrite, loading]);
+
+  const filteredDcs = useMemo(() => {
+    return dcs.filter((dc) => {
+      if (partyFilter && dc.vendor_id !== partyFilter && dc.client_id !== partyFilter) return false;
+      if (dateFilter && String(dc.dispatch_date || '').slice(0, 10) !== dateFilter) return false;
+      return true;
+    });
+  }, [dcs, partyFilter, dateFilter]);
 
   const addItemRow = () => {
     const defaultCat = catalogue[0]?.id || '';
@@ -320,7 +366,7 @@ export const OutwardOperations: React.FC = () => {
       render: (dc) => (
         <button
           onClick={() => handleOpenDCDetail(dc.id)}
-          className="font-mono font-semibold text-navy-900 hover:underline text-left"
+          className="font-mono font-semibold text-[#172033] dark:text-white hover:underline text-left"
         >
           {dc.dc_number}
         </button>
@@ -331,7 +377,7 @@ export const OutwardOperations: React.FC = () => {
       header: 'Destination Party',
       sortable: true,
       render: (dc) => (
-        <div className="flex items-center gap-1.5 text-slate-800">
+        <div className="flex items-center gap-1.5 text-[#172033] dark:text-slate-100">
           <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <span className="truncate max-w-[180px]">{dc.vendor_name || 'N/A'}</span>
         </div>
@@ -342,7 +388,7 @@ export const OutwardOperations: React.FC = () => {
       header: 'From',
       sortable: true,
       render: (dc) => (
-        <span className="font-mono text-xs text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+        <span className="font-mono text-xs text-[#172033] dark:text-slate-200 bg-slate-100 dark:bg-[#17243A] px-2 py-0.5 rounded">
           {dc.from_location_name}
         </span>
       )
@@ -352,7 +398,7 @@ export const OutwardOperations: React.FC = () => {
       header: 'Purpose',
       sortable: true,
       render: (dc) => (
-        <span className="text-slate-600 max-w-[180px] truncate block" title={dc.purpose}>
+        <span className="text-[#64748B] dark:text-slate-300 max-w-[180px] truncate block" title={dc.purpose}>
           {dc.purpose}
         </span>
       )
@@ -362,7 +408,7 @@ export const OutwardOperations: React.FC = () => {
       header: 'Dispatch',
       sortable: true,
       render: (dc) => (
-        <span className="font-mono text-xs text-slate-500">
+        <span className="font-mono text-xs text-[#64748B] dark:text-slate-400">
           {String(dc.dispatch_date || '').slice(0, 10)}
         </span>
       )
@@ -372,7 +418,7 @@ export const OutwardOperations: React.FC = () => {
       header: 'Expected Return',
       sortable: true,
       render: (dc) => dc.expected_return_date ? (
-        <span className="font-mono text-xs text-slate-700">
+        <span className="font-mono text-xs text-[#172033] dark:text-slate-200">
           {String(dc.expected_return_date).slice(0, 10)}
         </span>
       ) : (
@@ -385,7 +431,7 @@ export const OutwardOperations: React.FC = () => {
       sortable: true,
       align: 'center',
       render: (dc) => (
-        <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
+        <span className="font-mono text-xs font-semibold text-[#172033] dark:text-slate-100 tabular-nums">
           {dc.total_allocated} / {dc.total_requested}
         </span>
       )
@@ -418,7 +464,7 @@ export const OutwardOperations: React.FC = () => {
             onClick={() => handleOpenDCDetail(dc.id)}
           >
             <Eye className="w-3.5 h-3.5" />
-            <span>Manage</span>
+            <span>{canWrite ? 'Manage' : 'View'}</span>
           </Button>
         </div>
       )
@@ -432,14 +478,14 @@ export const OutwardOperations: React.FC = () => {
       <PageHeader
         title="Outward Delivery Challans"
         subtitle={
-          isAdmin && facilityFilter === 'ALL'
+          canViewAllFacilities && facilityFilter === 'ALL'
             ? 'Dispatch & source-receipt allocation across all facilities'
             : `Dispatch & source-receipt allocation from ${facilityFilter}`
         }
         badge={
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
             <ArrowUpRight className="w-3.5 h-3.5" />
-            Dispatch
+            {isViewer ? 'Read-Only' : 'Dispatch'}
           </span>
         }
         action={
@@ -448,29 +494,31 @@ export const OutwardOperations: React.FC = () => {
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setCreateError(null);
-                setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
-                if (parties.length > 0 && (!newVendorId || !parties.some((p) => p.id === newVendorId))) {
-                  setNewVendorId(parties[0].id);
-                }
-                if (catalogue.length > 0 && (!newItems[0]?.catalog_id || !catalogue.some((c) => c.id === newItems[0]?.catalog_id))) {
-                  setNewItems([{ catalog_id: catalogue[0].id, requested_quantity: 1, item_purpose: 'Subcontract Machining', remarks: '' }]);
-                }
-                setShowCreateModal(true);
-              }}
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Outward DC</span>
-            </Button>
+            {canWrite && (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCreateError(null);
+                  setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
+                  if (parties.length > 0 && (!newVendorId || !parties.some((p) => p.id === newVendorId))) {
+                    setNewVendorId(parties[0].id);
+                  }
+                  if (catalogue.length > 0 && (!newItems[0]?.catalog_id || !catalogue.some((c) => c.id === newItems[0]?.catalog_id))) {
+                    setNewItems([{ catalog_id: catalogue[0].id, requested_quantity: 1, item_purpose: 'Subcontract Machining', remarks: '' }]);
+                  }
+                  setShowCreateModal(true);
+                }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Outward DC</span>
+              </Button>
+            )}
           </div>
         }
       />
 
       <DataTable
-        data={dcs}
+        data={filteredDcs}
         columns={columns}
         rowKey={(dc) => dc.id}
         loading={loading}
@@ -481,12 +529,12 @@ export const OutwardOperations: React.FC = () => {
         emptyDescription="Create a new outward DC to allocate verified physical units and generate printable challans."
         toolbarFilters={
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && (
+            {canViewAllFacilities && (
               <select
                 value={facilityFilter}
                 onChange={(e) => setFacilityFilter(e.target.value)}
                 aria-label="Filter by facility"
-                className="input py-1.5 text-xs w-40"
+                className="input py-1 text-xs h-8 w-36"
               >
                 <option value="ALL">All Facilities</option>
                 {locations.map((loc) => (
@@ -495,10 +543,28 @@ export const OutwardOperations: React.FC = () => {
               </select>
             )}
             <select
+              value={partyFilter}
+              onChange={(e) => setPartyFilter(e.target.value)}
+              aria-label="Filter by vendor or client"
+              className="input py-1 text-xs h-8 w-40"
+            >
+              <option value="">All Vendors / Clients</option>
+              {parties.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <input
+              type="date"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              aria-label="Filter by dispatch date"
+              className="input py-1 text-xs h-8 w-36 font-mono"
+            />
+            <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               aria-label="Filter by status"
-              className="input py-1.5 text-xs w-40"
+              className="input py-1 text-xs h-8 w-36"
             >
               <option value="">All Statuses</option>
               <option value="Draft">Draft</option>
@@ -510,43 +576,47 @@ export const OutwardOperations: React.FC = () => {
       />
 
       {loadingDetail && (
-        <div className="card p-6 text-center text-xs text-slate-500">
+        <div className="card p-6 text-center text-xs text-[#64748B] dark:text-slate-400">
           Loading outward challan detail...
         </div>
       )}
 
       {selectedDC && !loadingDetail && (
         <div className="card p-5 space-y-6 border-l-4 border-l-navy-800">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200 gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#E2E8F0] dark:border-[#24344D] gap-3">
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-lg font-bold text-slate-900 font-mono">{selectedDC.dc_number}</h3>
+                <h3 className="text-lg font-bold text-[#172033] dark:text-white font-mono">{selectedDC.dc_number}</h3>
                 <StatusBadge status={selectedDC.status} />
-                <span className="font-mono text-xs text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                <span className="font-mono text-xs text-[#64748B] dark:text-slate-300 bg-slate-100 dark:bg-[#17243A] px-2 py-0.5 rounded">
                   From {selectedDC.from_location_name}
                 </span>
                 {selectedDC.expected_return_date && (
-                  <span className="inline-flex items-center gap-1 text-xs font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                  <span className="inline-flex items-center gap-1 text-xs font-mono text-[#D97706] dark:text-amber-400 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
                     <Calendar className="w-3 h-3" />
                     Return by {String(selectedDC.expected_return_date).slice(0, 10)}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-600 mt-1">
-                Destination: <strong className="text-slate-900">{selectedDC.vendor_name}</strong>
-                {selectedDC.client_name && <> · Client: <strong className="text-slate-900">{selectedDC.client_name}</strong></>}
+              <p className="text-xs text-[#64748B] dark:text-slate-300 mt-1">
+                Destination: <strong className="text-[#172033] dark:text-white">{selectedDC.vendor_name}</strong>
+                {selectedDC.client_name && <> · Client: <strong className="text-[#172033] dark:text-white">{selectedDC.client_name}</strong></>}
                 {selectedDC.purpose && <> · {selectedDC.purpose}</>}
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => handlePreviewPDF(selectedDC.id)} loading={loadingPdfPreview}>
+                <Eye className="w-3.5 h-3.5" />
+                <span>Preview PDF</span>
+              </Button>
               <Button variant="secondary" size="sm" onClick={() => handleDownloadPDF(selectedDC.id)}>
                 <Download className="w-3.5 h-3.5" />
                 <span>Challan PDF</span>
               </Button>
               <button
                 onClick={() => setSelectedDC(null)}
-                className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-[#24344D] text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#17243A]"
                 title="Close DC detail"
               >
                 <X className="w-4 h-4" />
@@ -556,12 +626,12 @@ export const OutwardOperations: React.FC = () => {
 
           {/* Line Items */}
           <div className="space-y-2.5">
-            <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-              <Boxes className="w-4 h-4 text-navy-700" />
+            <h4 className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+              <Boxes className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
               <span>Line Items & Physical Unit Allocation</span>
             </h4>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <div className="overflow-x-auto rounded-lg border border-[#E2E8F0] dark:border-[#24344D]">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -571,28 +641,30 @@ export const OutwardOperations: React.FC = () => {
                     <th>Item Purpose</th>
                     <th className="text-center">Requested</th>
                     <th className="text-center">Allocated</th>
-                    <th className="text-right">Action</th>
+                    {canWrite && <th className="text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {selectedDC.items?.map((itm: any) => (
                     <tr key={itm.id}>
-                      <td className="font-mono font-semibold text-slate-900">{itm.part_number}</td>
-                      <td className="text-slate-700">{itm.part_name}</td>
-                      <td className="text-slate-500">{itm.material || '—'}</td>
-                      <td className="text-slate-600">{itm.item_purpose || 'Standard'}</td>
-                      <td className="text-center font-mono font-semibold text-slate-800">{itm.requested_quantity}</td>
-                      <td className="text-center font-mono font-semibold text-navy-800">{itm.allocated_quantity}</td>
-                      <td className="text-right">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => handleOpenAllocModal(itm)}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Select & Dispatch Unit</span>
-                        </Button>
-                      </td>
+                      <td className="font-mono font-semibold text-[#172033] dark:text-white">{itm.part_number}</td>
+                      <td className="text-[#172033] dark:text-slate-200">{itm.part_name}</td>
+                      <td className="text-[#64748B] dark:text-slate-400">{itm.material || '—'}</td>
+                      <td className="text-[#64748B] dark:text-slate-300">{itm.item_purpose || 'Standard'}</td>
+                      <td className="text-center font-mono font-semibold text-[#172033] dark:text-slate-100">{itm.requested_quantity}</td>
+                      <td className="text-center font-mono font-semibold text-[#17243A] dark:text-slate-100">{itm.allocated_quantity}</td>
+                      {canWrite && (
+                        <td className="text-right">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => handleOpenAllocModal(itm)}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Select & Dispatch Unit</span>
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -601,14 +673,14 @@ export const OutwardOperations: React.FC = () => {
           </div>
 
           {/* Allocated Units List */}
-          <div className="space-y-3 pt-4 border-t border-slate-200">
-            <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-navy-700" />
+          <div className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#24344D]">
+            <h4 className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
               <span>Units Dispatched on This Challan (Strict Source Receipt Traceability)</span>
             </h4>
 
             {(!selectedDC.items || selectedDC.items.every((i: any) => !i.allocations || i.allocations.length === 0)) ? (
-              <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+              <div className="p-6 text-center text-xs text-[#64748B] dark:text-slate-400 bg-[#F8FAFC] dark:bg-[#17243A] rounded-lg border border-dashed border-slate-300">
                 No units allocated yet. Click "Select & Dispatch Unit" to pick or scan eligible units at {dispatchFacility}.
               </div>
             ) : (
@@ -619,35 +691,35 @@ export const OutwardOperations: React.FC = () => {
                     return (
                       <div
                         key={alc.allocation_id}
-                        className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs"
+                        className="p-3.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] space-y-2 text-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <Link
                             to={`/parts/${encodeURIComponent(uid)}`}
-                            className="font-mono font-bold text-navy-900 hover:underline text-sm"
+                            className="font-mono font-bold text-[#172033] dark:text-white hover:underline text-sm"
                           >
                             {uid}
                           </Link>
                           <StatusBadge status={alc.status} />
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 font-mono">
-                          <div>Serial: <strong className="text-slate-900">{alc.serial_number}</strong></div>
-                          <div>Lot: <strong className="text-slate-900">{alc.lot_number}</strong></div>
+                        <div className="grid grid-cols-2 gap-2 text-[11px] text-[#64748B] dark:text-slate-300 font-mono">
+                          <div>Serial: <strong className="text-[#172033] dark:text-white">{alc.serial_number}</strong></div>
+                          <div>Lot: <strong className="text-[#172033] dark:text-white">{alc.lot_number}</strong></div>
                         </div>
 
-                        <div className="text-[11px] text-slate-600">
-                          <span className="text-emerald-700 font-semibold block mb-0.5">Verified Source Receipt:</span>
-                          <span className="font-mono text-[10px] bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-700 inline-block truncate max-w-full">
+                        <div className="text-[11px] text-[#64748B] dark:text-slate-300">
+                          <span className="text-[#16A34A] dark:text-emerald-400 font-semibold block mb-0.5">Verified Source Receipt:</span>
+                          <span className="font-mono text-[10px] bg-white dark:bg-[#111C2E] px-1.5 py-0.5 rounded border border-[#E2E8F0] dark:border-[#24344D] text-[#172033] dark:text-slate-200 inline-block truncate max-w-full">
                             {alc.inward_unit_receipt_id}
                           </span>
                         </div>
 
-                        <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+                        <div className="pt-2 border-t border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-between text-[11px] text-[#64748B] dark:text-slate-400">
                           <span>By: {alc.allocated_by}</span>
                           <Link
                             to={`/parts/${encodeURIComponent(uid)}`}
-                            className="text-navy-700 hover:underline font-medium inline-flex items-center gap-0.5"
+                            className="text-[#2563EB] dark:text-blue-400 hover:underline font-medium inline-flex items-center gap-0.5"
                           >
                             <span>Passport</span>
                             <ChevronRight className="w-3.5 h-3.5" />
@@ -662,60 +734,74 @@ export const OutwardOperations: React.FC = () => {
           </div>
 
           {/* Challan Documents & Photos */}
-          <div className="space-y-3 pt-4 border-t border-slate-200">
+          <div className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#24344D]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-                <Paperclip className="w-4 h-4 text-slate-600" />
+              <h4 className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+                <Paperclip className="w-4 h-4 text-[#64748B] dark:text-slate-300" />
                 <span>Dispatch Challan & Transit Documents ({dcAttachments.length})</span>
               </h4>
-              <div className="flex items-center gap-2">
-                <select
-                  value={docType}
-                  onChange={(e) => setDocType(e.target.value)}
-                  className="input py-1 text-xs w-36"
-                >
-                  <option value="challan">Signed Challan</option>
-                  <option value="photo">Dispatch Photo</option>
-                  <option value="eway_bill">E-Way Bill</option>
-                  <option value="packing_list">Packing List</option>
-                </select>
-                <label className="btn-secondary cursor-pointer inline-flex items-center gap-1.5 text-xs py-1.5 px-3">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingDoc ? 'Uploading...' : 'Attach File'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,.pdf,.doc,.docx"
-                    className="hidden"
-                    disabled={uploadingDoc}
-                    onChange={handleUploadDCAttachment}
-                  />
-                </label>
-              </div>
+              {canWrite && (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={docType}
+                    onChange={(e) => setDocType(e.target.value)}
+                    className="input py-1 text-xs w-36"
+                  >
+                    <option value="challan">Signed Challan</option>
+                    <option value="photo">Dispatch Photo</option>
+                    <option value="eway_bill">E-Way Bill</option>
+                    <option value="packing_list">Packing List</option>
+                  </select>
+                  <label className="btn-secondary cursor-pointer inline-flex items-center gap-1.5 text-xs py-1.5 px-3">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingDoc ? 'Uploading...' : 'Attach File'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf,.doc,.docx"
+                      className="hidden"
+                      disabled={uploadingDoc}
+                      onChange={handleUploadDCAttachment}
+                    />
+                  </label>
+                </div>
+              )}
             </div>
 
             {dcAttachments.length === 0 ? (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#64748B] dark:text-slate-400">
                 No documents attached to this outward DC yet.
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {dcAttachments.map((att) => (
-                  <a
-                    key={att.id}
-                    href={att.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-navy-600 transition text-xs"
-                  >
-                    <FileText className="w-4 h-4 text-navy-700 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium text-slate-900 truncate">{att.file_name || att.name || 'Attachment'}</p>
-                      <p className="text-[11px] text-slate-500 uppercase font-mono">
-                        {att.type} · {String(att.created_at || '').slice(0, 10)}
-                      </p>
-                    </div>
-                  </a>
-                ))}
+                {dcAttachments.map((att) => {
+                  const isImage =
+                    att.type === 'photo' || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(att.file_name || att.url || '');
+                  return (
+                    <a
+                      key={att.id}
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-2.5 p-2 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] hover:border-[#1E3A5F] transition text-xs"
+                    >
+                      {isImage && att.url ? (
+                        <img
+                          src={att.url}
+                          alt={att.file_name || 'Attachment preview'}
+                          className="w-10 h-10 rounded object-cover border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] shrink-0"
+                        />
+                      ) : (
+                        <FileText className="w-4 h-4 text-[#1E3A5F] shrink-0 ml-1" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-[#172033] dark:text-white truncate">{att.file_name || att.name || 'Attachment'}</p>
+                        <p className="text-[11px] text-[#64748B] dark:text-slate-400 uppercase font-mono">
+                          {att.type} · {String(att.created_at || '').slice(0, 10)}
+                        </p>
+                      </div>
+                    </a>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -731,7 +817,7 @@ export const OutwardOperations: React.FC = () => {
         size="lg"
       >
         {createError && (
-          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-[#DC2626] dark:text-red-400 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{createError}</span>
           </div>
@@ -740,7 +826,7 @@ export const OutwardOperations: React.FC = () => {
         <form onSubmit={handleCreateDC} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 DC Number (Auto if blank)
               </label>
               <input
@@ -753,7 +839,7 @@ export const OutwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Destination Party *
               </label>
               <select
@@ -775,7 +861,7 @@ export const OutwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Dispatch Facility *
               </label>
               {isAdmin ? (
@@ -789,14 +875,14 @@ export const OutwardOperations: React.FC = () => {
                   ))}
                 </select>
               ) : (
-                <input type="text" value={assignedFacility} disabled className="input font-mono bg-slate-100" />
+                <input type="text" value={assignedFacility} disabled className="input font-mono bg-slate-100 dark:bg-[#17243A]" />
               )}
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Client Reference (Optional)
               </label>
               <select
@@ -816,7 +902,7 @@ export const OutwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Challan Purpose (Header) *
               </label>
               <input
@@ -830,7 +916,7 @@ export const OutwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Expected Return Date
               </label>
               <input
@@ -842,9 +928,9 @@ export const OutwardOperations: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Vehicle No</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Vehicle No</label>
               <input
                 type="text"
                 value={newVehicle}
@@ -854,7 +940,7 @@ export const OutwardOperations: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Transporter</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Transporter</label>
               <input
                 type="text"
                 value={newTransporter}
@@ -864,7 +950,7 @@ export const OutwardOperations: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Driver Name & Phone</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Driver Name & Phone</label>
               <input
                 type="text"
                 value={newDriver}
@@ -873,15 +959,25 @@ export const OutwardOperations: React.FC = () => {
                 className="input"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">E-Way Bill No</label>
+              <input
+                type="text"
+                value={newEway}
+                onChange={(e) => setNewEway(e.target.value)}
+                placeholder="e.g. EWB-8819283719"
+                className="input font-mono"
+              />
+            </div>
           </div>
 
-          <div className="space-y-2 pt-3 border-t border-slate-200">
+          <div className="space-y-2 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D]">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700 uppercase">Line Items (Parts Requested)</label>
+              <label className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase">Line Items (Parts Requested)</label>
               <button
                 type="button"
                 onClick={addItemRow}
-                className="text-navy-700 hover:text-navy-900 text-xs font-semibold inline-flex items-center gap-1"
+                className="text-[#2563EB] dark:text-blue-400 hover:text-[#172033] dark:text-white text-xs font-semibold inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Item</span>
@@ -890,7 +986,7 @@ export const OutwardOperations: React.FC = () => {
 
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
               {newItems.map((itm, idx) => (
-                <div key={idx} className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs">
+                <div key={idx} className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-[#F8FAFC] dark:bg-[#17243A] p-2.5 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] text-xs">
                   <select
                     value={itm.catalog_id}
                     onChange={(e) => {
@@ -952,12 +1048,12 @@ export const OutwardOperations: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D]">
             <Button variant="secondary" type="button" onClick={() => setShowCreateModal(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={createSubmitting}>
-              {createSubmitting ? 'Creating Challan...' : 'Create Outward DC'}
+            <Button type="submit" variant="primary" loading={createSubmitting}>
+              Create Outward DC
             </Button>
           </div>
         </form>
@@ -975,12 +1071,12 @@ export const OutwardOperations: React.FC = () => {
         }
         size="lg"
       >
-        <div className="p-3 mb-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 text-xs space-y-1">
-          <div className="flex items-center gap-1.5 font-semibold text-navy-900">
-            <ShieldCheck className="w-4 h-4 text-navy-700" />
+        <div className="p-3 mb-4 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] text-[#172033] dark:text-slate-200 text-xs space-y-1">
+          <div className="flex items-center gap-1.5 font-semibold text-[#172033] dark:text-white">
+            <ShieldCheck className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
             <span>Strict Source-Receipt Traceability Enforced</span>
           </div>
-          <p className="text-[11px] text-slate-600">
+          <p className="text-[11px] text-[#64748B] dark:text-slate-300">
             Every dispatched unit binds directly to its active inward receipt. Duplicate allocation of an already-dispatched receipt is blocked automatically.
           </p>
         </div>
@@ -1004,30 +1100,30 @@ export const OutwardOperations: React.FC = () => {
         </form>
 
         {allocError && (
-          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-[#DC2626] dark:text-red-400 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{allocError}</span>
           </div>
         )}
 
         {allocSuccess && (
-          <div className="p-3 mb-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+          <div className="p-3 mb-4 rounded-lg bg-emerald-50 border border-emerald-200 text-[#16A34A] dark:text-emerald-400 text-xs flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{allocSuccess}</span>
           </div>
         )}
 
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-xs text-slate-600">
+          <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-slate-300">
             <span>
-              Eligible Units at <strong className="font-mono text-slate-900">{dispatchFacility}</strong>:{' '}
-              <strong className="text-slate-900">{eligibleUnits.length}</strong>
+              Eligible Units at <strong className="font-mono text-[#172033] dark:text-white">{dispatchFacility}</strong>:{' '}
+              <strong className="text-[#172033] dark:text-white">{eligibleUnits.length}</strong>
             </span>
-            {loadingEligible && <RefreshCw className="w-3.5 h-3.5 animate-spin text-navy-700" />}
+            {loadingEligible && <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#2563EB] dark:text-blue-400" />}
           </div>
 
           {eligibleUnits.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+            <div className="p-8 text-center text-xs text-[#64748B] dark:text-slate-400 bg-[#F8FAFC] dark:bg-[#17243A] rounded-lg border border-dashed border-slate-300">
               {loadingEligible
                 ? 'Checking physical inventory at this facility...'
                 : `No available units in stock for ${selectedItemForAlloc?.part_number} at ${dispatchFacility}. Receive units via an Inward DC first.`}
@@ -1037,19 +1133,19 @@ export const OutwardOperations: React.FC = () => {
               {eligibleUnits.map((u: any) => (
                 <div
                   key={u.uid}
-                  className="p-3 rounded-lg bg-slate-50 border border-slate-200 hover:border-navy-600 flex items-center justify-between gap-3 transition text-xs"
+                  className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] hover:border-navy-600 flex items-center justify-between gap-3 transition text-xs"
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-slate-900 text-sm">{u.uid}</span>
+                      <span className="font-mono font-bold text-[#172033] dark:text-white text-sm">{u.uid}</span>
                       <StatusBadge status={u.current_status} />
                     </div>
-                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 font-mono">
-                      <span>Serial: <strong className="text-slate-900">{u.serial_number}</strong></span>
-                      <span>Lot: <strong className="text-slate-900">{u.lot_number}</strong></span>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#64748B] dark:text-slate-300 font-mono">
+                      <span>Serial: <strong className="text-[#172033] dark:text-white">{u.serial_number}</strong></span>
+                      <span>Lot: <strong className="text-[#172033] dark:text-white">{u.lot_number}</strong></span>
                     </div>
-                    <div className="text-[10px] text-slate-500 font-mono truncate">
-                      Source Receipt: <strong className="text-slate-700">{u.inward_unit_receipt_id}</strong>
+                    <div className="text-[10px] text-[#64748B] dark:text-slate-400 font-mono truncate">
+                      Source Receipt: <strong className="text-[#172033] dark:text-slate-200">{u.inward_unit_receipt_id}</strong>
                     </div>
                   </div>
 
@@ -1057,7 +1153,7 @@ export const OutwardOperations: React.FC = () => {
                     size="sm"
                     variant="primary"
                     disabled={allocSubmitting}
-                    onClick={() => handleAllocateUnit(u)}
+                    onClick={() => setPendingDispatchUnit(u)}
                     className="shrink-0"
                   >
                     <Send className="w-3 h-3" />
@@ -1069,11 +1165,67 @@ export const OutwardOperations: React.FC = () => {
           )}
         </div>
 
-        <div className="flex justify-end pt-4 mt-4 border-t border-slate-200">
+        <div className="flex justify-end pt-4 mt-4 border-t border-[#E2E8F0] dark:border-[#24344D]">
           <Button variant="secondary" type="button" onClick={() => setShowAllocModal(false)}>
             Done
           </Button>
         </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(pendingDispatchUnit)}
+        onClose={() => setPendingDispatchUnit(null)}
+        onConfirm={async () => {
+          if (!pendingDispatchUnit) return;
+          const unitToSend = pendingDispatchUnit;
+          setPendingDispatchUnit(null);
+          await handleAllocateUnit(unitToSend);
+        }}
+        title="Confirm Outward Unit Dispatch"
+        description={
+          pendingDispatchUnit
+            ? `Allocate and dispatch physical UID ${pendingDispatchUnit.uid} (Serial: ${pendingDispatchUnit.serial_number}, Lot: ${pendingDispatchUnit.lot_number}) on Challan ${selectedDC?.dc_number}? This action is permanently recorded in the movement ledger.`
+            : ''
+        }
+        confirmLabel="Confirm Dispatch"
+        loading={allocSubmitting}
+      />
+
+      {/* Delivery Challan PDF Preview Modal */}
+      <Modal
+        open={Boolean(pdfPreviewUrl)}
+        onClose={() => {
+          if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+          setPdfPreviewUrl(null);
+        }}
+        title={`Delivery Challan Preview — ${selectedDC?.dc_number || ''}`}
+        size="xl"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+                setPdfPreviewUrl(null);
+              }}
+            >
+              Close
+            </Button>
+            {selectedDC && (
+              <Button variant="primary" onClick={() => handleDownloadPDF(selectedDC.id)} leftIcon={<Download className="w-3.5 h-3.5" />}>
+                Open / Print PDF
+              </Button>
+            )}
+          </>
+        }
+      >
+        {pdfPreviewUrl && (
+          <iframe
+            src={pdfPreviewUrl}
+            title="Delivery Challan PDF Preview"
+            className="w-full h-[65vh] border border-[#E2E8F0] dark:border-[#24344D] rounded bg-slate-100 dark:bg-[#0B1220]"
+          />
+        )}
       </Modal>
     </div>
   );

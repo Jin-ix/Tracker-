@@ -1,3 +1,4 @@
+from tests.fixtures import TEST_PASSWORDS as P, bearer_token
 import pytest
 import uuid
 from fastapi.testclient import TestClient
@@ -13,13 +14,11 @@ def setup_db():
     seed_database()
 
 def get_tokens():
-    r_admin = client.post("/api/auth/login", json={"username": "admin", "password": "Admin@123"})
-    r_op1 = client.post("/api/auth/login", json={"username": "operator1", "password": "1234"})
-    r_op2 = client.post("/api/auth/login", json={"username": "operator2", "password": "5678"})
+    # Each token is captured right after its own login (the client cookie jar is shared).
     return {
-        "admin": r_admin.json()["access_token"],
-        "op1": r_op1.json()["access_token"],
-        "op2": r_op2.json()["access_token"]
+        "admin": bearer_token(client, "admin"),
+        "op1": bearer_token(client, "operator1"),
+        "op2": bearer_token(client, "operator2"),
     }
 
 def test_cannot_receive_undispatched_part():

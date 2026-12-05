@@ -39,16 +39,25 @@ npm run dev
 
 ---
 
-## 2. Seed User Logins
+## 2. Authentication, Direct Registration & Role-Based Access Control
 
-The application is pre-seeded with sample users, 6 locations, 30 mechanical parts, 3 shipments, scan events, and alerts.
+Tracker enforces strict role-based access control across three primary roles with **direct immediate registration** (no approval queues or pending accounts):
 
-| Role | Username | Password / PIN | Assigned Location | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| **Admin** | `admin` | `Admin@123` | *All Locations* | Full administrative access to inventory, shipments, challan generation, users, and settings. |
-| **Viewer** | `viewer` | `Viewer@123` | `PLANT-1`, `WH-CENTRAL` | Read-only access to Admin Portal (dashboards, parts, shipments, scan logs, reports). All add/edit/delete actions are hidden and blocked by backend RBAC. |
-| **Operator 1** | `operator1` | `1234` | `PLANT-1` (Bhosari) | Mobile Scanner Portal access only. Dispatches and inspects parts at Plant 1. Blocked with 403 on all `/admin` API endpoints. |
-| **Operator 2** | `operator2` | `5678` | `WH-CENTRAL` (Wagholi) | Mobile Scanner Portal access only. Receives consignments and records physical condition at Central Warehouse. |
+| Role | Capacity | Access Scope | Onboarding Rule |
+| :--- | :--- | :--- | :--- |
+| **Admin** | **Maximum 3 Accounts** | Full access across all facilities, user directory, RBAC management, settings, and security/activity logs. | Enforced by PostgreSQL/SQLite triggers + transaction locks. Immediate active registration while `< 3` Admin accounts exist; blocked once `3 / 3` Admins exist. |
+| **Operator** | Unlimited | Inward receipts, outward dispatches, QR scanning, UID lifecycle actions, and attachments within assigned facilities. | Immediate active account creation on registration; always available. |
+| **Viewer** | Unlimited | Read-only access to dashboards, inward/outward challans, part traceability, QR scanning, and reports. | Immediate active account creation on registration; always available. |
+
+### Bootstrap & Environment Setup
+Copy `.env.example` to `.env` and set strong random values for `SECRET_KEY` and `QR_HMAC_SECRET` (at least 32 characters each):
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+On an empty database, set `TRACKER_INITIAL_ADMIN_PASSWORD` (10+ characters with 3+ character classes) or let startup generate a one-time bootstrap password printed once to `stderr` (`must_change_password=True`). Apply schema updates and database triggers cleanly using:
+```bash
+python scripts/harden_database.py apply-schema
+```
 
 ---
 

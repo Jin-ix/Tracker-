@@ -1,116 +1,374 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
-from datetime import datetime
+"""Request and response schemas.
 
-# Auth Schemas
+Input models are strict by design: ``extra="forbid"`` rejects unknown fields (mass-assignment
+protection), every string is length-bounded, identifiers follow a fixed format, enumerations
+are enforced and quantities are bounded. Response models stay permissive so existing rows
+can always be serialised.
+"""
+import re
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+SAFE_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+DC_NUMBER = r"^[A-Za-z0-9][A-Za-z0-9/_\-.# ]{0,49}$"
+ROLES = Literal["admin", "staff", "operator", "viewer"]
+CONDITIONS = Literal["OK", "Damaged", "Short"]
+INSPECTION_STATUSES = Literal["Pending", "Passed", "Rejected", "Rework"]
+INSPECTION_RESULTS = Literal["Pending", "Passed", "Rejected", "Rework"]
+PARTY_TYPES = Literal["client", "vendor", "both"]
+LOCATION_TYPES = Literal["supplier", "plant", "warehouse", "customer", "department"]
+LIFECYCLE_STATUSES = Literal[
+    "Registered", "Available", "In Stock", "Allocated", "Dispatched", "In Transit",
+    "Received", "Delivered", "Inspected", "Under Inspection", "Under Repair",
+    "Quarantined", "Lost", "Retired", "Rejected", "Rework", "Damaged", "Returned",
+]
+LIFECYCLE_ACTIONS = Literal["status_change", "inspect", "transfer", "adjustment"]
+SCAN_ACTIONS = Literal["Scan", "Dispatch", "Receive", "Inspect"]
+UID_PATTERN = r"^[A-Z0-9][A-Z0-9_-]{2,49}$"
+QTY_MAX = 100000
+LIST_MAX = 200
+
+
+def _safe_url(value: Optional[str]) -> Optional[str]:
+    """Only same-origin paths or absolute http(s) URLs; never javascript:, data: or vbscript:."""
+    if value is None or value == "":
+        return value
+    if value.startswith("/") and not value.startswith("//"):
+        return value
+    if re.match(r"^https?://[^\s/]+", value, re.I):
+        return value
+    raise ValueError("Must be a relative path or an http(s) URL")
+
+
+def _status(value: Optional[str]) -> Optional[str]:
+    """Accept a lifecycle status in any letter case; store the canonical capitalisation."""
+    if value is None:
+        return None
+    normalized = value.strip().title()
+    allowed = LIFECYCLE_STATUSES.__args__  # type: ignore[attr-defined]
+    if normalized not in allowed:
+        raise ValueError(f"Status must be one of: {', '.join(allowed)}")
+    return normalized
+
+
+def _inspection_result(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    normalized = value.strip().title()
+    if normalized not in ("Pending", "Passed", "Rejected", "Rework"):
+        raise ValueError("Inspection result must be one of: Pending, Passed, Rejected, Rework")
+    return normalized
+
+
+def _blank_to_none(value):
+    return None if value == "" else value
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+# ── AUTH SCHEMAS ─────────────────────────────────────────────────────
+class LoginRequest(StrictModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
+
+class LoginResponse(BaseModel):
+    user: "UserOut"
+    must_change_password: bool = False
+    token_type: str = "bearer"
+
 class Token(BaseModel):
     access_token: str
     token_type: str
     user: Dict[str, Any]
 
-class LoginRequest(BaseModel):
-    username: str
-    password: str # Password or 4-6 digit PIN
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
 
-# User Schemas
-class UserBase(BaseModel):
-    name: str
-    username: str
-    role: str # admin | operator | viewer
-    assigned_locations: List[str] = []
-    active: bool = True
+class ForgotPasswordRequest(StrictModel):
+    username: str = Field(min_length=1, max_length=100)
+
+class ResetPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=8, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
+
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+PHONE_PATTERN = r"^[+0-9()\-\s]{7,25}$"
+EMP_ID_PATTERN = r"^[A-Za-z0-9._/\-]{2,60}$"
+REGISTRABLE_ROLES = Literal["admin", "operator", "viewer"]
+ACCOUNT_STATUSES = Literal["active", "suspended"]
+
+class RegisterRequest(StrictModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=5, max_length=150, pattern=EMAIL_PATTERN)
+    phone: str = Field(min_length=7, max_length=25, pattern=PHONE_PATTERN)
+    password: str = Field(min_length=1, max_length=200)
+    confirm_password: str = Field(min_length=1, max_length=200)
+    designation: str = Field(min_length=2, max_length=100)
+    work_location: str = Field(min_length=2, max_length=150)
+    company_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    department: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    employee_id: Optional[str] = Field(default=None, min_length=2, max_length=60, pattern=EMP_ID_PATTERN)
+    company_responsibility: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    role: REGISTRABLE_ROLES
+
+    @field_validator("email")
+    @classmethod
+    def _normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+    @field_validator("company_name", "department", "company_responsibility", mode="before")
+    @classmethod
+    def _blank_to_none(cls, value):
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+    @field_validator("employee_id", mode="before")
+    @classmethod
+    def _normalize_emp(cls, value) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = str(value).strip().upper()
+        return cleaned or None
+
+class ProfileUpdateRequest(StrictModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    phone: Optional[str] = Field(default=None, min_length=7, max_length=25, pattern=PHONE_PATTERN)
+    department: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    designation: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    company_responsibility: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    work_location: Optional[str] = Field(default=None, min_length=2, max_length=150)
+
+# ── USER SCHEMAS ─────────────────────────────────────────────────────
+USERNAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9._-]{2,49}$"
+LOCATION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$"
+
+def _check_location_ids(value):
+    for loc in value:
+        if not re.match(SAFE_ID, loc):
+            raise ValueError(f"Invalid location id '{loc[:50]}'")
+    return sorted(set(value))
+
+class UserBase(StrictModel):
+    name: str = Field(min_length=1, max_length=100)
+    username: str = Field(pattern=USERNAME_PATTERN)
+    role: ROLES
+    assigned_locations: List[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("assigned_locations")
+    @classmethod
+    def _location_ids(cls, value):
+        return _check_location_ids(value)
 
 class UserCreate(UserBase):
-    password: str # or PIN
+    password: str = Field(min_length=1, max_length=200)
+    active: bool = True
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    email: Optional[str] = Field(default=None, min_length=5, max_length=150, pattern=EMAIL_PATTERN)
+    phone: Optional[str] = Field(default=None, min_length=7, max_length=25, pattern=PHONE_PATTERN)
+    employee_id: Optional[str] = Field(default=None, min_length=2, max_length=60, pattern=EMP_ID_PATTERN)
+    company_name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    department: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    designation: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    company_responsibility: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    work_location: Optional[str] = Field(default=None, min_length=1, max_length=150)
 
-class UserUpdate(BaseModel):
-    name: Optional[str] = None
-    role: Optional[str] = None
-    assigned_locations: Optional[List[str]] = None
+    @field_validator("email")
+    @classmethod
+    def _norm_email(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip().lower() if value else value
+
+    @field_validator("employee_id")
+    @classmethod
+    def _norm_emp(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip().upper() if value else value
+
+class UserUpdate(StrictModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    email: Optional[str] = Field(default=None, min_length=5, max_length=150, pattern=EMAIL_PATTERN)
+    phone: Optional[str] = Field(default=None, min_length=7, max_length=25, pattern=PHONE_PATTERN)
+    employee_id: Optional[str] = Field(default=None, min_length=2, max_length=60, pattern=EMP_ID_PATTERN)
+    company_name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    department: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    designation: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    company_responsibility: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    work_location: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    role: Optional[ROLES] = None
+    account_status: Optional[ACCOUNT_STATUSES] = None
+    assigned_locations: Optional[List[str]] = Field(default=None, max_length=100)
     active: Optional[bool] = None
-    password: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=1, max_length=200)
 
-class UserOut(UserBase):
+    @field_validator("assigned_locations")
+    @classmethod
+    def _location_ids(cls, value):
+        if value is None:
+            return value
+        return _check_location_ids(value)
+
+    @field_validator("email")
+    @classmethod
+    def _norm_email(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip().lower() if value else value
+
+    @field_validator("employee_id")
+    @classmethod
+    def _norm_emp(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip().upper() if value else value
+
+class UserOut(BaseModel):
+    # Output model: no input constraints, so legacy rows can always be read.
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
+    username: str
+    name: str
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    employee_id: Optional[str] = None
+    company_name: Optional[str] = None
+    department: Optional[str] = None
+    designation: Optional[str] = None
+    company_responsibility: Optional[str] = None
+    work_location: Optional[str] = None
+    role: str
+    account_status: str = "active"
+    assigned_locations: List[str] = Field(default_factory=list)
+    active: bool = True
     last_login: Optional[datetime] = None
-    created_at: datetime
-    class Config:
-        from_attributes = True
+    must_change_password: bool = False
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
-# Location Schemas
-class LocationBase(BaseModel):
+# ── LOCATION SCHEMAS ─────────────────────────────────────────────────
+class LocationCreate(StrictModel):
+    id: str = Field(pattern=LOCATION_ID_PATTERN)
+    name: str = Field(min_length=1, max_length=100)
+    type: LOCATION_TYPES
+    address: Optional[str] = Field(default=None, max_length=255)
+    contact: Optional[str] = Field(default=None, max_length=100)
+    active: bool = True
+
+class LocationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     name: str
-    type: str # supplier|plant|warehouse|customer|department
+    type: str
     address: Optional[str] = None
     contact: Optional[str] = None
     active: bool = True
+    created_at: Optional[datetime] = None
 
-class LocationCreate(LocationBase):
-    pass
+# ── PART SCHEMAS (legacy v1) ────────────────────────────────────────
+class PartBase(StrictModel):
+    part_number: str = Field(min_length=1, max_length=50)
+    revision: str = Field(default="A", min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=150)
+    material: str = Field(min_length=1, max_length=100)
+    lot: str = Field(min_length=1, max_length=50)
+    serial: str = Field(min_length=1, max_length=50)
+    quantity: int = Field(1, ge=1, le=QTY_MAX)
+    origin_location: str = Field(pattern=SAFE_ID)
+    manufactured_on: str = Field(pattern=r"^\d{8}$") # YYYYMMDD
+    drawing_url: Optional[str] = Field(default=None, max_length=255)
 
-class LocationOut(LocationBase):
-    created_at: datetime
-    class Config:
-        from_attributes = True
+    @field_validator("drawing_url")
+    @classmethod
+    def _url(cls, value):
+        return _safe_url(value)
 
-# Part Schemas
-class PartBase(BaseModel):
+class PartCreate(PartBase):
+    id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+
+class PartUpdate(StrictModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    material: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    drawing_url: Optional[str] = Field(default=None, max_length=255)
+    quality_status: Optional[str] = Field(default=None, pattern=r"^(Pending|Passed|Rejected|Rework)$")
+    status: Optional[str] = Field(default=None, max_length=30)
+    current_location: Optional[str] = Field(default=None, pattern=SAFE_ID)
+
+    @field_validator("drawing_url")
+    @classmethod
+    def _url(cls, value):
+        return _safe_url(value)
+
+class PartOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
     part_number: str
-    revision: str = "A"
+    revision: str
     name: str
     material: str
     lot: str
     serial: str
-    quantity: int = Field(1, gt=0)
+    quantity: int
     origin_location: str
-    manufactured_on: str # YYYYMMDD
+    manufactured_on: str
     drawing_url: Optional[str] = None
-
-class PartCreate(PartBase):
-    id: Optional[str] = None # Auto-generated if not provided, e.g. PRT-2026-000123
-
-class PartUpdate(BaseModel):
-    name: Optional[str] = None
-    material: Optional[str] = None
-    drawing_url: Optional[str] = None
-    quality_status: Optional[str] = None
-    status: Optional[str] = None
-    current_location: Optional[str] = None
-
-class PartOut(PartBase):
-    id: str
     status: str
     current_location: str
     quality_status: str
     created_by: str
     created_at: datetime
     qr_payload: Optional[str] = None
-    class Config:
-        from_attributes = True
 
-# Scan Event Schemas
-class ScanEventCreate(BaseModel):
-    client_event_id: str # UUID for idempotent sync
-    qr_payload: Optional[str] = None
-    part_id: Optional[str] = None
-    action: str # Scan, Dispatch, Receive, Inspect
-    location: str
-    gps: Optional[str] = None
-    device: str = "phone" # phone | handheld
-    shipment_id: Optional[str] = None
+# ── SCAN EVENT SCHEMAS ───────────────────────────────────────────────
+class ScanEventCreate(StrictModel):
+    client_event_id: str = Field(pattern=r"^[A-Za-z0-9\-_.]{8,64}$") # UUID for idempotent sync
+    qr_payload: Optional[str] = Field(default=None, max_length=512)
+    part_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    action: str = Field(max_length=20)
+    location: str = Field(pattern=SAFE_ID)
+    gps: Optional[str] = Field(default=None, max_length=100)
+    device: str = Field(default="phone", max_length=20, pattern=r"^[A-Za-z]{1,20}$")
+    shipment_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
     offline_flag: bool = False
-    notes: Optional[str] = None
-    # Action specific payload fields
-    destination: Optional[str] = None
-    vehicle_number: Optional[str] = None
-    driver_name: Optional[str] = None
-    driver_phone: Optional[str] = None
-    quantity: Optional[int] = None
-    condition: Optional[str] = None # OK, Damaged, Short
-    inspection_result: Optional[str] = None # Passed, Rejected, Rework
+    notes: Optional[str] = Field(default=None, max_length=500)
+    destination: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    vehicle_number: Optional[str] = Field(default=None, max_length=50)
+    driver_name: Optional[str] = Field(default=None, max_length=100)
+    driver_phone: Optional[str] = Field(default=None, max_length=30)
+    quantity: Optional[int] = Field(default=None, ge=1, le=QTY_MAX)
+    condition: Optional[CONDITIONS] = None
+    inspection_result: Optional[str] = Field(default=None, max_length=20)
+
+    @field_validator("action")
+    @classmethod
+    def _action(cls, value):
+        normalized = value.title()
+        if normalized not in ("Scan", "Dispatch", "Receive", "Inspect"):
+            raise ValueError("Action must be one of: Scan, Dispatch, Receive, Inspect")
+        return normalized
+
+    @field_validator("device")
+    @classmethod
+    def _device(cls, value):
+        return value.lower()
+
+    @field_validator("inspection_result")
+    @classmethod
+    def _result(cls, value):
+        return _inspection_result(value)
+
+class QrVerifyRequest(StrictModel):
+    qr_payload: str = Field(min_length=1, max_length=512)
 
 class ScanEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     client_event_id: str
     part_id: str
@@ -118,21 +376,45 @@ class ScanEventOut(BaseModel):
     action: str
     timestamp: datetime
     location: str
-    gps: Optional[str]
+    gps: Optional[str] = None
     device: str
-    shipment_id: Optional[str]
+    shipment_id: Optional[str] = None
     offline_flag: bool
     signature_verified: bool
-    notes: Optional[str]
-    class Config:
-        from_attributes = True
+    notes: Optional[str] = None
 
-# Shipment Schemas
-class ShipmentItemCreate(BaseModel):
+# ── SHIPMENT SCHEMAS (legacy v1) ────────────────────────────────────
+class ShipmentItemCreate(StrictModel):
+    part_id: str = Field(pattern=SAFE_ID)
+    quantity_sent: int = Field(1, ge=1, le=QTY_MAX)
+
+class ShipmentCreate(StrictModel):
+    from_location: str = Field(pattern=SAFE_ID)
+    to_location: str = Field(pattern=SAFE_ID)
+    vehicle_number: Optional[str] = Field(default=None, max_length=50)
+    driver_name: Optional[str] = Field(default=None, max_length=100)
+    driver_phone: Optional[str] = Field(default=None, max_length=30)
+    transporter: Optional[str] = Field(default=None, max_length=100)
+    gst_number: Optional[str] = Field(default=None, max_length=50)
+    eway_bill_number: Optional[str] = Field(default=None, max_length=50)
+    remarks: Optional[str] = Field(default=None, max_length=500)
+    part_ids: List[str] = Field(default_factory=list, max_length=LIST_MAX)
+
+class ShipmentItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
     part_id: str
-    quantity_sent: int = Field(1, gt=0)
+    quantity_sent: int
+    quantity_received: int
+    condition: str
 
-class ShipmentCreate(BaseModel):
+class ShipmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    challan_number: str
+    challan_date: datetime
     from_location: str
     to_location: str
     vehicle_number: Optional[str] = None
@@ -141,246 +423,281 @@ class ShipmentCreate(BaseModel):
     transporter: Optional[str] = None
     gst_number: Optional[str] = None
     eway_bill_number: Optional[str] = None
-    remarks: Optional[str] = None
-    part_ids: List[str] = []
-
-class ShipmentItemOut(BaseModel):
-    id: int
-    part_id: str
-    quantity_sent: int
-    quantity_received: int
-    condition: str
-    class Config:
-        from_attributes = True
-
-class ShipmentOut(BaseModel):
-    id: str
-    challan_number: str
-    challan_date: datetime
-    from_location: str
-    to_location: str
-    vehicle_number: Optional[str]
-    driver_name: Optional[str]
-    driver_phone: Optional[str]
-    transporter: Optional[str]
-    gst_number: Optional[str]
-    eway_bill_number: Optional[str]
     status: str
-    dispatched_by: Optional[str]
-    received_by: Optional[str]
-    challan_pdf_url: Optional[str]
-    remarks: Optional[str]
+    dispatched_by: Optional[str] = None
+    received_by: Optional[str] = None
+    challan_pdf_url: Optional[str] = None
+    remarks: Optional[str] = None
     created_at: datetime
-    items: List[ShipmentItemOut] = []
-    class Config:
-        from_attributes = True
+    items: List[ShipmentItemOut] = Field(default_factory=list)
 
-# Alert Schemas
+# ── ALERT SCHEMAS ────────────────────────────────────────────────────
 class AlertOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     type: str
-    part_id: Optional[str]
-    shipment_id: Optional[str]
+    part_id: Optional[str] = None
+    shipment_id: Optional[str] = None
     message: str
     severity: str
     raised_at: datetime
-    acknowledged_by: Optional[str]
-    acknowledged_at: Optional[datetime]
-    class Config:
-        from_attributes = True
+    acknowledged_by: Optional[str] = None
+    acknowledged_at: Optional[datetime] = None
 
-# Audit Log Schema
+# ── AUDIT LOG SCHEMA ─────────────────────────────────────────────────
 class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     actor: str
     action: str
     entity: str
-    entity_id: Optional[str]
-    before: Optional[Dict[str, Any]]
-    after: Optional[Dict[str, Any]]
+    entity_id: Optional[str] = None
+    before: Optional[Dict[str, Any]] = None
+    after: Optional[Dict[str, Any]] = None
     timestamp: datetime
-    class Config:
-        from_attributes = True
 
 # ── 13-TABLE ARCHITECTURE SCHEMAS ────────────────────────────────────
 
 # Business Party Schemas
-class BusinessPartyBase(BaseModel):
+class BusinessPartyBase(StrictModel):
+    code: str = Field(min_length=1, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$")
+    name: str = Field(min_length=1, max_length=150)
+    type: PARTY_TYPES = "both"
+    contact_person: Optional[str] = Field(default=None, max_length=100)
+    email: Optional[str] = Field(default=None, max_length=100, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    phone: Optional[str] = Field(default=None, max_length=50)
+    address: Optional[str] = Field(default=None, max_length=255)
+    gst_number: Optional[str] = Field(default=None, max_length=20, pattern=r"^[A-Za-z0-9]{0,20}$")
+    active: bool = True
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _blank(cls, value):
+        return _blank_to_none(value)
+
+class BusinessPartyCreate(BusinessPartyBase):
+    pass
+
+class BusinessPartyUpdate(StrictModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    type: Optional[PARTY_TYPES] = None
+    contact_person: Optional[str] = Field(default=None, max_length=100)
+    email: Optional[str] = Field(default=None, max_length=100, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    phone: Optional[str] = Field(default=None, max_length=50)
+    address: Optional[str] = Field(default=None, max_length=255)
+    gst_number: Optional[str] = Field(default=None, max_length=20, pattern=r"^[A-Za-z0-9]{0,20}$")
+    active: Optional[bool] = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _blank(cls, value):
+        return _blank_to_none(value)
+
+class BusinessPartyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
     code: str
     name: str
-    type: str = "both" # client | vendor | both
+    type: str
     contact_person: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
     address: Optional[str] = None
     gst_number: Optional[str] = None
     active: bool = True
-
-class BusinessPartyCreate(BusinessPartyBase):
-    pass
-
-class BusinessPartyUpdate(BaseModel):
-    name: Optional[str] = None
-    type: Optional[str] = None
-    contact_person: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    address: Optional[str] = None
-    gst_number: Optional[str] = None
-    active: Optional[bool] = None
-
-class BusinessPartyOut(BusinessPartyBase):
-    id: str
-    created_at: datetime
-    class Config:
-        from_attributes = True
+    created_at: Optional[datetime] = None
 
 # Part Catalog Schemas
-class PartCatalogBase(BaseModel):
-    part_number: str
-    name: str
-    revision: str = "A"
-    material: str
-    description: Optional[str] = None
-    uom: str = "Unit"
-    drawing_url: Optional[str] = None
-    min_stock_level: int = Field(0, ge=0)
+class PartCatalogBase(StrictModel):
+    part_number: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=150)
+    revision: str = Field(default="A", min_length=1, max_length=20)
+    material: str = Field(min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=500)
+    uom: str = Field(default="Unit", min_length=1, max_length=20)
+    drawing_url: Optional[str] = Field(default=None, max_length=255)
+    min_stock_level: int = Field(0, ge=0, le=QTY_MAX)
+
+    @field_validator("drawing_url")
+    @classmethod
+    def _url(cls, value):
+        return _safe_url(value)
 
 class PartCatalogCreate(PartCatalogBase):
     pass
 
-class PartCatalogUpdate(BaseModel):
-    name: Optional[str] = None
-    revision: Optional[str] = None
-    material: Optional[str] = None
-    description: Optional[str] = None
-    uom: Optional[str] = None
-    drawing_url: Optional[str] = None
-    min_stock_level: Optional[int] = None
+class PartCatalogUpdate(StrictModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    revision: Optional[str] = Field(default=None, min_length=1, max_length=20)
+    material: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=500)
+    uom: Optional[str] = Field(default=None, min_length=1, max_length=20)
+    drawing_url: Optional[str] = Field(default=None, max_length=255)
+    min_stock_level: Optional[int] = Field(default=None, ge=0, le=QTY_MAX)
 
-class PartCatalogOut(PartCatalogBase):
+    @field_validator("drawing_url")
+    @classmethod
+    def _url(cls, value):
+        return _safe_url(value)
+
+class PartCatalogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
-    created_at: datetime
+    part_number: str
+    name: str
+    revision: str
+    material: str
+    description: Optional[str] = None
+    uom: str
+    drawing_url: Optional[str] = None
+    min_stock_level: int
+    created_at: Optional[datetime] = None
     total_units: int = 0
     in_stock_units: int = 0
-    class Config:
-        from_attributes = True
 
 # Part Unit Schemas
-class PartUnitBase(BaseModel):
-    catalog_id: Optional[str] = None
-    serial_number: str
-    lot_number: str = "LOT-STD"
-    current_status: str = "Available"
-    current_location_id: str
-
-class PartUnitCreate(PartUnitBase):
-    uid: Optional[str] = None # Permanent UID (generated if omitted)
-    part_number: Optional[str] = None
-    part_name: Optional[str] = None
-    material: Optional[str] = "Engineering Alloy"
-    revision: Optional[str] = "A"
-    description: Optional[str] = None
-    client_id: Optional[str] = None
-    supplier_id: Optional[str] = None
-    purpose: Optional[str] = None
+class PartUnitCreate(StrictModel):
+    catalog_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    serial_number: str = Field(min_length=1, max_length=50)
+    lot_number: str = Field(default="LOT-STD", min_length=1, max_length=50)
+    current_status: LIFECYCLE_STATUSES = "Available"
+    current_location_id: str = Field(pattern=SAFE_ID)
+    uid: Optional[str] = Field(default=None, min_length=3, max_length=50) # Permanent UID (generated if omitted)
+    part_number: Optional[str] = Field(default=None, max_length=50)
+    part_name: Optional[str] = Field(default=None, max_length=150)
+    material: Optional[str] = Field(default="Engineering Alloy", max_length=100)
+    revision: Optional[str] = Field(default="A", max_length=20)
+    description: Optional[str] = Field(default=None, max_length=500)
+    client_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    supplier_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    purpose: Optional[str] = Field(default=None, max_length=200)
     received_date: Optional[datetime] = None
-    quantity: int = Field(1, gt=0)
-    storage_location: Optional[str] = None
-    custodian_name: Optional[str] = None
-    inward_dc_id: Optional[str] = None
-    inward_dc_number: Optional[str] = None
-    remarks: Optional[str] = None
+    quantity: int = Field(1, ge=1, le=QTY_MAX)
+    storage_location: Optional[str] = Field(default=None, max_length=100)
+    custodian_name: Optional[str] = Field(default=None, max_length=100)
+    inward_dc_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    inward_dc_number: Optional[str] = Field(default=None, max_length=50)
+    remarks: Optional[str] = Field(default=None, max_length=500)
 
-class PartUnitDispatchRequest(BaseModel):
-    outward_dc_id: Optional[str] = None
+    @field_validator("current_status", mode="before")
+    @classmethod
+    def _status_norm(cls, value):
+        return _status(value)
+
+class PartUnitDispatchRequest(StrictModel):
+    outward_dc_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
     create_new_dc: bool = True
-    destination_party_id: Optional[str] = None
-    destination_location_id: Optional[str] = None
-    client_id: Optional[str] = None
+    destination_party_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    destination_location_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    client_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
     dispatch_date: Optional[datetime] = None
-    purpose: Optional[str] = None
-    quantity: int = Field(1, gt=0)
-    transporter: Optional[str] = None
-    vehicle_number: Optional[str] = None
-    driver_name: Optional[str] = None
-    driver_phone: Optional[str] = None
-    eway_bill_number: Optional[str] = None
-    remarks: Optional[str] = None
-    inward_unit_receipt_id: Optional[str] = None
+    purpose: Optional[str] = Field(default=None, max_length=200)
+    quantity: int = Field(1, ge=1, le=QTY_MAX)
+    transporter: Optional[str] = Field(default=None, max_length=100)
+    vehicle_number: Optional[str] = Field(default=None, max_length=50)
+    driver_name: Optional[str] = Field(default=None, max_length=100)
+    driver_phone: Optional[str] = Field(default=None, max_length=50)
+    eway_bill_number: Optional[str] = Field(default=None, max_length=50)
+    remarks: Optional[str] = Field(default=None, max_length=500)
+    inward_unit_receipt_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
 
-class PartUnitReturnRequest(BaseModel):
-    outward_allocation_id: Optional[str] = None
-    inward_dc_id: Optional[str] = None
-    return_dc_number: Optional[str] = None
+class PartUnitReturnRequest(StrictModel):
+    outward_allocation_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    inward_dc_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    return_dc_number: Optional[str] = Field(default=None, max_length=50)
     received_date: Optional[datetime] = None
-    quantity_received: int = Field(1, gt=0)
-    condition: str = "OK" # OK | Damaged | Short
-    resulting_status: Optional[str] = None # Available | Received | Under Inspection | Under Repair | Quarantined
-    receiving_location_id: Optional[str] = None
-    storage_location: Optional[str] = None
-    custodian_name: Optional[str] = None
-    remarks: Optional[str] = None
+    quantity_received: int = Field(1, ge=1, le=QTY_MAX)
+    condition: CONDITIONS = "OK"
+    resulting_status: Optional[LIFECYCLE_STATUSES] = None
+    receiving_location_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    storage_location: Optional[str] = Field(default=None, max_length=100)
+    custodian_name: Optional[str] = Field(default=None, max_length=100)
+    remarks: Optional[str] = Field(default=None, max_length=500)
     is_exception: bool = False
-    exception_reason: Optional[str] = None
+    exception_reason: Optional[str] = Field(default=None, max_length=500)
 
-class PartUnitLifecycleRequest(BaseModel):
-    action: str = "status_change" # status_change | inspect | transfer | adjustment
-    new_status: Optional[str] = None
-    inspection_result: Optional[str] = None # Passed | Rejected | Rework
-    condition: Optional[str] = None
-    location_id: Optional[str] = None
-    storage_location: Optional[str] = None
-    custodian_name: Optional[str] = None
-    quantity: Optional[int] = None
-    purpose: Optional[str] = None
-    reason: Optional[str] = None
-    notes: Optional[str] = None
+    @field_validator("resulting_status", mode="before")
+    @classmethod
+    def _status_norm(cls, value):
+        return _status(value)
 
-class PartUnitOut(PartUnitBase):
+class PartUnitLifecycleRequest(StrictModel):
+    action: LIFECYCLE_ACTIONS = "status_change"
+    new_status: Optional[LIFECYCLE_STATUSES] = None
+    inspection_result: Optional[INSPECTION_RESULTS] = None
+    condition: Optional[CONDITIONS] = None
+    location_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    storage_location: Optional[str] = Field(default=None, max_length=100)
+    custodian_name: Optional[str] = Field(default=None, max_length=100)
+    quantity: Optional[int] = Field(default=None, ge=0, le=QTY_MAX)
+    purpose: Optional[str] = Field(default=None, max_length=200)
+    reason: Optional[str] = Field(default=None, max_length=500)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("new_status", mode="before")
+    @classmethod
+    def _status_norm(cls, value):
+        return _status(value)
+
+    @field_validator("inspection_result", mode="before")
+    @classmethod
+    def _result_norm(cls, value):
+        return _inspection_result(value)
+
+class PartUnitOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     uid: str
+    serial_number: str
+    lot_number: str
+    current_status: str
+    current_location_id: str
+    catalog_id: Optional[str] = None
     qr_token: Optional[str] = None
     qr_payload: Optional[str] = None
     quantity: int = 1
     created_by: str
     created_at: datetime
-    catalog: Optional[PartCatalogOut] = None
-    class Config:
-        from_attributes = True
 
 # Inward DC Schemas
-class InwardDCItemCreate(BaseModel):
-    catalog_id: str
-    expected_quantity: int = Field(1, gt=0)
-    item_purpose: Optional[str] = None
-    remarks: Optional[str] = None
+class InwardDCItemCreate(StrictModel):
+    catalog_id: str = Field(pattern=SAFE_ID)
+    expected_quantity: int = Field(1, ge=1, le=QTY_MAX)
+    item_purpose: Optional[str] = Field(default=None, max_length=200)
+    remarks: Optional[str] = Field(default=None, max_length=500)
 
-class InwardUnitReceiptCreate(BaseModel):
-    inward_dc_item_id: int
-    part_unit_id: Optional[str] = None
-    serial_number: Optional[str] = None
-    lot_number: Optional[str] = None
-    condition: str = "OK" # OK, Damaged, Short
-    inspection_status: str = "Passed" # Pending, Passed, Rejected, Rework
-    inspection_notes: Optional[str] = None
+class InwardUnitReceiptCreate(StrictModel):
+    inward_dc_item_id: int = Field(ge=1)
+    part_unit_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    serial_number: Optional[str] = Field(default=None, max_length=50)
+    lot_number: Optional[str] = Field(default=None, max_length=50)
+    condition: CONDITIONS = "OK"
+    inspection_status: INSPECTION_STATUSES = "Passed"
+    inspection_notes: Optional[str] = Field(default=None, max_length=500)
 
 class InwardUnitReceiptOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     inward_dc_item_id: int
     part_unit_id: str
     received_date: datetime
     condition: str
     inspection_status: str
-    inspection_notes: Optional[str]
-    inspected_by: Optional[str]
+    inspection_notes: Optional[str] = None
+    inspected_by: Optional[str] = None
     received_by: str
     is_dispatched: bool
     created_at: datetime
-    class Config:
-        from_attributes = True
 
 class InwardDCItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     inward_dc_id: str
     catalog_id: str
@@ -389,59 +706,59 @@ class InwardDCItemOut(BaseModel):
     item_purpose: Optional[str] = None
     remarks: Optional[str] = None
     catalog: Optional[PartCatalogOut] = None
-    receipts: List[InwardUnitReceiptOut] = []
-    class Config:
-        from_attributes = True
+    receipts: List[InwardUnitReceiptOut] = Field(default_factory=list)
 
-class InwardDCCreate(BaseModel):
-    dc_number: Optional[str] = None # Auto-generated if omitted
+class InwardDCCreate(StrictModel):
+    dc_number: Optional[str] = Field(default=None, pattern=DC_NUMBER)
+    client_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    vendor_id: str = Field(pattern=SAFE_ID)
+    receiving_location_id: str = Field(pattern=SAFE_ID)
+    received_date: Optional[datetime] = None
+    purpose: Optional[str] = Field(default=None, max_length=200)
+    vehicle_number: Optional[str] = Field(default=None, max_length=50)
+    driver_name: Optional[str] = Field(default=None, max_length=100)
+    transporter: Optional[str] = Field(default=None, max_length=100)
+    eway_bill_number: Optional[str] = Field(default=None, max_length=50)
+    remarks: Optional[str] = Field(default=None, max_length=500)
+    items: List[InwardDCItemCreate] = Field(default_factory=list, max_length=LIST_MAX)
+
+class InwardDCOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    dc_number: str
     client_id: Optional[str] = None
     vendor_id: str
     receiving_location_id: str
-    received_date: Optional[datetime] = None
+    received_date: datetime
     purpose: Optional[str] = None
+    status: str
     vehicle_number: Optional[str] = None
     driver_name: Optional[str] = None
     transporter: Optional[str] = None
     eway_bill_number: Optional[str] = None
     remarks: Optional[str] = None
-    items: List[InwardDCItemCreate] = []
-
-class InwardDCOut(BaseModel):
-    id: str
-    dc_number: str
-    client_id: Optional[str]
-    vendor_id: str
-    receiving_location_id: str
-    received_date: datetime
-    purpose: Optional[str]
-    status: str
-    vehicle_number: Optional[str]
-    driver_name: Optional[str]
-    transporter: Optional[str]
-    eway_bill_number: Optional[str]
-    remarks: Optional[str]
     created_by: str
     created_at: datetime
     client: Optional[BusinessPartyOut] = None
     vendor: Optional[BusinessPartyOut] = None
-    items: List[InwardDCItemOut] = []
-    class Config:
-        from_attributes = True
+    items: List[InwardDCItemOut] = Field(default_factory=list)
 
 # Outward DC Schemas
-class OutwardDCItemCreate(BaseModel):
-    catalog_id: str
-    requested_quantity: int = Field(1, gt=0)
-    item_purpose: Optional[str] = None
-    remarks: Optional[str] = None
+class OutwardDCItemCreate(StrictModel):
+    catalog_id: str = Field(pattern=SAFE_ID)
+    requested_quantity: int = Field(1, ge=1, le=QTY_MAX)
+    item_purpose: Optional[str] = Field(default=None, max_length=200)
+    remarks: Optional[str] = Field(default=None, max_length=500)
 
-class OutwardUnitAllocationCreate(BaseModel):
-    outward_dc_item_id: int
-    part_unit_id: str
-    inward_unit_receipt_id: str
+class OutwardUnitAllocationCreate(StrictModel):
+    outward_dc_item_id: int = Field(ge=1)
+    part_unit_id: str = Field(pattern=SAFE_ID)
+    inward_unit_receipt_id: str = Field(pattern=SAFE_ID)
 
 class OutwardUnitAllocationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     outward_dc_item_id: int
     part_unit_id: str
@@ -450,10 +767,10 @@ class OutwardUnitAllocationOut(BaseModel):
     status: str
     allocated_by: str
     created_at: datetime
-    class Config:
-        from_attributes = True
 
 class OutwardDCItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     outward_dc_id: str
     catalog_id: str
@@ -462,78 +779,99 @@ class OutwardDCItemOut(BaseModel):
     item_purpose: Optional[str] = None
     remarks: Optional[str] = None
     catalog: Optional[PartCatalogOut] = None
-    allocations: List[OutwardUnitAllocationOut] = []
-    class Config:
-        from_attributes = True
+    allocations: List[OutwardUnitAllocationOut] = Field(default_factory=list)
 
-class OutwardDCCreate(BaseModel):
-    dc_number: Optional[str] = None
+class OutwardDCCreate(StrictModel):
+    dc_number: Optional[str] = Field(default=None, pattern=DC_NUMBER)
+    client_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    vendor_id: str = Field(pattern=SAFE_ID)
+    from_location_id: str = Field(pattern=SAFE_ID)
+    dispatch_date: Optional[datetime] = None
+    expected_return_date: Optional[datetime] = None
+    purpose: Optional[str] = Field(default=None, max_length=200)
+    transporter: Optional[str] = Field(default=None, max_length=100)
+    vehicle_number: Optional[str] = Field(default=None, max_length=50)
+    driver_name: Optional[str] = Field(default=None, max_length=100)
+    driver_phone: Optional[str] = Field(default=None, max_length=50)
+    eway_bill_number: Optional[str] = Field(default=None, max_length=50)
+    remarks: Optional[str] = Field(default=None, max_length=500)
+    items: List[OutwardDCItemCreate] = Field(default_factory=list, max_length=LIST_MAX)
+
+class OutwardDCOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    dc_number: str
     client_id: Optional[str] = None
     vendor_id: str
     from_location_id: str
-    dispatch_date: Optional[datetime] = None
+    dispatch_date: datetime
     expected_return_date: Optional[datetime] = None
     purpose: Optional[str] = None
+    status: str
     transporter: Optional[str] = None
     vehicle_number: Optional[str] = None
     driver_name: Optional[str] = None
     driver_phone: Optional[str] = None
     eway_bill_number: Optional[str] = None
     remarks: Optional[str] = None
-    items: List[OutwardDCItemCreate] = []
-
-class OutwardDCOut(BaseModel):
-    id: str
-    dc_number: str
-    client_id: Optional[str]
-    vendor_id: str
-    from_location_id: str
-    dispatch_date: datetime
-    expected_return_date: Optional[datetime] = None
-    purpose: Optional[str]
-    status: str
-    transporter: Optional[str]
-    vehicle_number: Optional[str]
-    driver_name: Optional[str]
-    driver_phone: Optional[str]
-    eway_bill_number: Optional[str]
-    remarks: Optional[str]
     created_by: str
     created_at: datetime
     client: Optional[BusinessPartyOut] = None
     vendor: Optional[BusinessPartyOut] = None
-    items: List[OutwardDCItemOut] = []
-    class Config:
-        from_attributes = True
+    items: List[OutwardDCItemOut] = Field(default_factory=list)
 
 # Stock Movement Schemas
 class StockMovementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     part_unit_id: str
     movement_type: str
-    from_location_id: Optional[str]
-    to_location_id: Optional[str]
-    reference_type: Optional[str]
-    reference_id: Optional[str]
-    before_status: Optional[str]
+    from_location_id: Optional[str] = None
+    to_location_id: Optional[str] = None
+    reference_type: Optional[str] = None
+    reference_id: Optional[str] = None
+    before_status: Optional[str] = None
     after_status: str
     performed_by: str
     timestamp: datetime
-    notes: Optional[str]
-    class Config:
-        from_attributes = True
+    notes: Optional[str] = None
 
 # Attachment Schemas
 class AttachmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     entity_type: str
     entity_id: str
     type: str
     url: str
-    file_name: Optional[str]
-    file_size: Optional[int]
+    file_name: Optional[str] = None
+    file_size: Optional[int] = None
     uploaded_by: str
     created_at: datetime
-    class Config:
-        from_attributes = True
 
+
+# ── SECURITY LOG SCHEMAS (read-only, admin) ──────────────────────────
+class SecurityEvent(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_type: str
+    outcome: str
+    user_id: Optional[str] = None
+    username: Optional[str] = None
+    ip_address: Optional[str] = None
+    resource_type: Optional[str] = None
+    resource_id: Optional[str] = None
+    detail: Optional[str] = None
+    timestamp: datetime
+
+class SecurityEventOut(BaseModel):
+    total: int
+    items: List[SecurityEvent]
+
+class SecurityEventTypeCount(BaseModel):
+    event_type: str
+    count: int

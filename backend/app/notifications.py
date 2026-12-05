@@ -1,3 +1,4 @@
+import html
 import smtplib
 import logging
 from email.mime.text import MIMEText
@@ -44,6 +45,9 @@ class Notifier:
     @classmethod
     def dispatch_alert(cls, alert_type: str, message: str, severity: str = "warning"):
         subject = f"[{severity.upper()}] Part Tracking Alert: {alert_type}"
-        cls.send_email(subject=subject, body=f"<p><strong>Alert:</strong> {alert_type}</p><p>{message}</p>")
+        # Messages can contain text read from scanned labels; escape it before it reaches HTML.
+        safe_type = html.escape(str(alert_type))
+        safe_message = html.escape(str(message))
+        cls.send_email(subject=subject, body=f"<p><strong>Alert:</strong> {safe_type}</p><p>{safe_message}</p>")
         cls.send_telegram(f"{severity.upper()}: {alert_type} - {message}")
         cls.send_whatsapp(f"{severity.upper()}: {alert_type} - {message}")

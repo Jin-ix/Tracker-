@@ -1,6 +1,6 @@
 import uuid
 import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.database import get_db
@@ -8,13 +8,17 @@ from app.models import (
     Part, PartStatus, QualityStatus, PartUnit, StockMovement,
     User, ScanEvent, Alert, Location, ItemCondition, Shipment, ShipmentItem, ShipmentStatus
 )
-from app.schemas import ScanEventCreate, ScanEventOut
-from app.rbac import get_current_user, require_operator_or_admin, check_location_permission, require_admin_or_viewer
+from app.schemas import ScanEventCreate, ScanEventOut, QrVerifyRequest
+from app.rbac import get_current_user, require_operator_or_admin, check_location_permission, require_admin_or_viewer, can_read_record
 from app.qr_payload import parse_and_verify_qr_payload, MalformedPayloadError, InvalidVersionError
 from app.config import settings
 from app.realtime import manager
 from app.notifications import Notifier
 from app.audit import log_audit
+from app.security.logging import (
+    EVENT_DISPATCH, EVENT_QR_INVALID, EVENT_QR_LOOKUP_FAILED, EVENT_RETURN, EVENT_SCAN_RECORDED, log_security_event,
+)
+from app.security.rate_limit import rate_limit
 
 router = APIRouter(prefix="/scans", tags=["scans"])
 
@@ -50,9 +54,10 @@ def _serialize_unit_for_scan(unit: PartUnit) -> dict:
 
 @router.post("/verify-code")
 def verify_scanned_code(
-    payload: dict,
+    payload: QrVerifyRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user)
+    user: User = Depends(get_current_user),
 ):
     """
     Verifies a scanned QR payload string or manual UID.
@@ -61,10 +66,19 @@ def verify_scanned_code(
     - PT1|...|<sig8> (legacy signed format)
     - CHALLAN|SHP-ID|DC-NUM (consignment batch)
     - Manual UID / QR token lookup
+
+    The QR code is only a lookup key: nothing printed inside it is trusted, every answer is
+    built from the database record for the authenticated caller, and failed lookups are
+    throttled and recorded in the security log (never the payload itself).
     """
-    raw_code = (payload.get("qr_payload") or payload.get("uid") or "").strip()
+    rate_limit("qr-verify", 120, 60, key="ip+user")(request, user)
+    raw_code = payload.qr_payload.strip()
     if not raw_code:
         raise HTTPException(status_code=400, detail="Empty QR payload")
+
+    def not_found(reason: str):
+        log_security_event(EVENT_QR_LOOKUP_FAILED, "failure", user=user, request=request, detail=reason)
+        raise HTTPException(status_code=404, detail="No part is registered for this code.")
 
     # 1. Consignment challan code
     if raw_code.startswith("CHALLAN|"):
@@ -72,25 +86,28 @@ def verify_scanned_code(
         if len(parts) >= 2:
             shp_id = parts[1]
             shipment = db.query(Shipment).filter(Shipment.id == shp_id).first()
-            if shipment:
-                return {
-                    "type": "challan",
-                    "shipment_id": shipment.id,
-                    "challan_number": shipment.challan_number,
-                    "from_location": shipment.from_location,
-                    "to_location": shipment.to_location,
-                    "status": shipment.status,
-                    "parts": [
-                        {
-                            "part_id": itm.part_id,
-                            "part_number": itm.part.part_number if itm.part else "",
-                            "name": itm.part.name if itm.part else "",
-                            "quantity_sent": itm.quantity_sent,
-                            "condition": itm.condition
-                        }
-                        for itm in shipment.items
-                    ]
-                }
+            if not shipment:
+                not_found("unknown challan")
+            if not can_read_record(user, shipment.from_location, shipment.to_location):
+                not_found("challan outside assigned facilities")
+            return {
+                "type": "challan",
+                "shipment_id": shipment.id,
+                "challan_number": shipment.challan_number,
+                "from_location": shipment.from_location,
+                "to_location": shipment.to_location,
+                "status": shipment.status,
+                "parts": [
+                    {
+                        "part_id": itm.part_id,
+                        "part_number": itm.part.part_number if itm.part else "",
+                        "name": itm.part.name if itm.part else "",
+                        "quantity_sent": itm.quantity_sent,
+                        "condition": itm.condition
+                    }
+                    for itm in shipment.items
+                ]
+            }
 
     # 2. Direct manual UID or QR Token lookup (no pipe separator)
     if "|" not in raw_code:
@@ -98,6 +115,8 @@ def verify_scanned_code(
             (PartUnit.uid == raw_code) | (PartUnit.id == raw_code) | (PartUnit.qr_token == raw_code)
         ).first()
         if unit:
+            if not can_read_record(user, unit.current_location_id):
+                not_found("uid outside assigned facilities")
             return {
                 "type": "part",
                 "entity_kind": "part_unit",
@@ -109,6 +128,8 @@ def verify_scanned_code(
 
         part = db.query(Part).filter(Part.id == raw_code).first()
         if part:
+            if not can_read_record(user, part.current_location):
+                not_found("uid outside assigned facilities")
             return {
                 "type": "part",
                 "entity_kind": "part",
@@ -133,23 +154,24 @@ def verify_scanned_code(
                 }
             }
 
-        raise HTTPException(status_code=404, detail=f"No part registered for UID or token '{raw_code}'")
+        raise not_found("unknown uid")
 
     # 3. Signed QR Payload (PT2 or PT1)
     try:
-        data, is_valid = parse_and_verify_qr_payload(raw_code, settings.QR_HMAC_SECRET)
+        data, is_valid = parse_and_verify_qr_payload(raw_code, settings.QR_HMAC_SECRET, settings.previous_qr_secrets)
     except (MalformedPayloadError, InvalidVersionError) as e:
         alert = Alert(
             id=f"ALT-{uuid.uuid4().hex[:8].upper()}",
             type="invalid_code",
-            message=f"Tampered or malformed QR code scanned: {str(e)}",
+            message="Malformed QR code scanned: the data does not match any supported label format",
             severity="critical",
             raised_at=datetime.datetime.utcnow()
         )
         db.add(alert)
         db.commit()
         Notifier.dispatch_alert("invalid_code", alert.message, severity="critical")
-        raise HTTPException(status_code=400, detail=f"Invalid or tampered code: {str(e)}")
+        log_security_event(EVENT_QR_INVALID, "failure", user=user, request=request, detail="malformed payload")
+        raise HTTPException(status_code=400, detail="Invalid code: the label data is malformed.")
 
     if not is_valid:
         alert = Alert(
@@ -163,13 +185,16 @@ def verify_scanned_code(
         db.add(alert)
         db.commit()
         Notifier.dispatch_alert("invalid_code", alert.message, severity="critical")
+        log_security_event(EVENT_QR_INVALID, "failure", user=user, request=request, detail="invalid signature")
         raise HTTPException(status_code=400, detail="Invalid signature: tampered code detected")
 
     # 3a. PT2 opaque token lookup
     if data.get("version") == "PT2":
         unit = db.query(PartUnit).filter(PartUnit.qr_token == data["qr_token"]).first()
         if not unit:
-            raise HTTPException(status_code=404, detail="Valid QR signature but unknown token in database")
+            not_found("signed payload with unknown token")
+        if not can_read_record(user, unit.current_location_id):
+            not_found("uid outside assigned facilities")
         return {
             "type": "part",
             "entity_kind": "part_unit",
@@ -182,6 +207,8 @@ def verify_scanned_code(
     # 3b. PT1 lookup (check Part first, then PartUnit)
     part = db.query(Part).filter(Part.id == data["part_id"]).first()
     if part:
+        if not can_read_record(user, part.current_location):
+            not_found("uid outside assigned facilities")
         mismatches = []
         if part.part_number != data["part_number"]:
             mismatches.append(f"Part Number (DB: {part.part_number}, QR: {data['part_number']})")
@@ -229,6 +256,8 @@ def verify_scanned_code(
 
     unit = db.query(PartUnit).filter((PartUnit.uid == data["part_id"]) | (PartUnit.id == data["part_id"])).first()
     if unit:
+        if not can_read_record(user, unit.current_location_id):
+            not_found("uid outside assigned facilities")
         return {
             "type": "part",
             "entity_kind": "part_unit",
@@ -238,12 +267,13 @@ def verify_scanned_code(
             "part": _serialize_unit_for_scan(unit),
         }
 
-    raise HTTPException(status_code=404, detail=f"Part {data['part_id']} valid signature but not found in database")
+    not_found("signed payload for unknown part")
 
 
 @router.post("/record")
 async def record_scan(
     event_in: ScanEventCreate,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_operator_or_admin)
 ):
@@ -251,6 +281,7 @@ async def record_scan(
     Records a scan event (Scan, Dispatch, Receive, Inspect) for both legacy Part & PartUnit.
     Idempotent: if client_event_id already exists, returns immediately.
     """
+    rate_limit("scan-record", 120, 60, key="user")(request, user)
     # 1. Idempotency Check (legacy ScanEvent or PartUnit StockMovement)
     existing_event = db.query(ScanEvent).filter(ScanEvent.client_event_id == event_in.client_event_id).first()
     if existing_event:
@@ -287,7 +318,9 @@ async def record_scan(
 
     if event_in.qr_payload:
         try:
-            p_data, is_valid = parse_and_verify_qr_payload(event_in.qr_payload, settings.QR_HMAC_SECRET)
+            p_data, is_valid = parse_and_verify_qr_payload(
+                event_in.qr_payload, settings.QR_HMAC_SECRET, settings.previous_qr_secrets
+            )
             if not is_valid and not event_in.offline_flag:
                 raise HTTPException(status_code=400, detail="Invalid signature on QR code")
             if p_data.get("version") == "PT2":
@@ -297,9 +330,9 @@ async def record_scan(
             sig_verified = is_valid
         except HTTPException:
             raise
-        except Exception as e:
+        except Exception:
             if not part_id:
-                raise HTTPException(status_code=400, detail=f"Cannot decode payload: {str(e)}")
+                raise HTTPException(status_code=400, detail="Cannot decode QR payload.")
 
     part = db.query(Part).filter(Part.id == part_id).first() if part_id else None
     unit = None
@@ -317,6 +350,27 @@ async def record_scan(
 
     # Branch A: PartUnit lifecycle scan handling (no FK dependency on legacy `parts` table)
     if unit and not part:
+        # Serialize concurrent scans of the same unit and re-read it under the lock.
+        unit = db.query(PartUnit).filter(PartUnit.id == unit.id).with_for_update().first()
+        if action != "Receive" and not check_location_permission(user, unit.current_location_id):
+            origin_dispatched_here = (
+                action == "Dispatch"
+                and unit.current_status in ["Dispatched", "In Transit"]
+                and bool(user.assigned_locations)
+                and db.query(StockMovement.id)
+                .filter(
+                    StockMovement.part_unit_id == unit.id,
+                    StockMovement.movement_type == "OUTWARD",
+                    StockMovement.from_location_id.in_(user.assigned_locations),
+                )
+                .first()
+                is not None
+            )
+            if not origin_dispatched_here:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not authorized to mutate a part unit located at another facility.",
+                )
         before_status = unit.current_status
         mv_type = "STATUS_CHANGE"
         to_loc = event_in.location
@@ -327,6 +381,15 @@ async def record_scan(
                 raise HTTPException(status_code=400, detail=f"Part '{unit.uid}' cannot be dispatched in status '{unit.current_status}'")
             if not event_in.destination:
                 raise HTTPException(status_code=400, detail="Destination location is required for Dispatch")
+            # Atomic guard: the status transition only succeeds if the unit is still in the
+            # state that was just read, so two concurrent dispatches cannot both succeed.
+            claimed = (
+                db.query(PartUnit)
+                .filter(PartUnit.id == unit.id, PartUnit.current_status == before_status)
+                .update({"current_status": "Dispatched"}, synchronize_session=False)
+            )
+            if claimed != 1:
+                raise HTTPException(status_code=409, detail=f"Part '{unit.uid}' was changed by another request. Reload and try again.")
             unit.current_status = "Dispatched"
             unit.current_location_id = event_in.destination
             to_loc = event_in.destination
@@ -370,6 +433,11 @@ async def record_scan(
         db.commit()
         db.refresh(mv)
 
+        log_security_event(
+            EVENT_DISPATCH if action == "Dispatch" else EVENT_RETURN if action == "Receive" else EVENT_SCAN_RECORDED,
+            "success", user=user, request=request, resource_type="PartUnit", resource_id=unit.uid,
+            detail=f"scan action={action}",
+        )
         await manager.broadcast({
             "type": "scan_event",
             "event": {
@@ -386,7 +454,7 @@ async def record_scan(
                 "device": event_in.device,
             },
             "alerts": [],
-        })
+        }, location_id=to_loc)
         return {
             "status": "success",
             "event_id": mv.id,
@@ -398,6 +466,11 @@ async def record_scan(
         }
 
     # Branch B: Legacy Part flow
+    if action != "Receive" and not check_location_permission(user, part.current_location):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to mutate a part located at another facility.",
+        )
     if action == "Dispatch":
         if part.quality_status == QualityStatus.REJECTED.value or part.status == PartStatus.REJECTED.value:
             raise HTTPException(
@@ -529,7 +602,7 @@ async def record_scan(
             for a in alerts_to_create
         ]
     }
-    await manager.broadcast(broadcast_data)
+    await manager.broadcast(broadcast_data, location_id=part.current_location)
 
     return {
         "status": "success",
@@ -545,12 +618,12 @@ async def record_scan(
 
 @router.get("/logs", response_model=List[ScanEventOut])
 def get_scan_logs(
-    part_id: Optional[str] = None,
-    action: Optional[str] = None,
-    location: Optional[str] = None,
-    user_id: Optional[str] = None,
-    skip: int = 0,
-    limit: int = 100,
+    part_id: Optional[str] = Query(None, max_length=64),
+    action: Optional[str] = Query(None, max_length=30),
+    location: Optional[str] = Query(None, max_length=50),
+    user_id: Optional[str] = Query(None, max_length=50),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(require_admin_or_viewer)
 ):
@@ -569,7 +642,7 @@ def get_scan_logs(
 
 @router.get("/my-history", response_model=List[ScanEventOut])
 def get_my_history(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(require_operator_or_admin)
 ):

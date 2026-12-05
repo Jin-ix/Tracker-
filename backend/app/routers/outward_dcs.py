@@ -1,5 +1,5 @@
 import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query, Response
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
 from app.database import get_db
@@ -8,9 +8,12 @@ from app.models import (
     PartCatalog, PartUnit, BusinessParty, Location, User, StockMovement, PartStatus
 )
 from app.schemas import OutwardDCCreate, OutwardUnitAllocationCreate
-from app.rbac import get_current_user, require_staff_or_admin, check_location_permission
+from app.rbac import get_current_user, require_staff_or_admin, check_location_permission, can_read_record, scope_to_user_locations
 from app.audit import log_audit
 from app.pdf_generator import generate_delivery_challan_pdf
+from app.security.ids import clean_search, safe_filename_part
+from app.security.logging import EVENT_DISPATCH, EVENT_OUTWARD_CREATED, log_security_event
+from app.security.rate_limit import rate_limit
 
 router = APIRouter(prefix="/outward-dcs", tags=["outward-dcs"])
 
@@ -30,16 +33,16 @@ def generate_outward_dc_number(db: Session) -> str:
 
 @router.get("", response_model=List[Dict[str, Any]])
 def list_outward_dcs(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    vendor_id: Optional[str] = Query(None),
-    from_location_id: Optional[str] = Query(None),
-    search: Optional[str] = Query(None, description="Search DC number, transporter, vehicle"),
-    skip: int = 0,
-    limit: int = 50,
+    status_filter: Optional[str] = Query(None, alias="status", max_length=30),
+    vendor_id: Optional[str] = Query(None, max_length=64),
+    from_location_id: Optional[str] = Query(None, max_length=64),
+    search: Optional[str] = Query(None, max_length=100, description="Search DC number, transporter, vehicle"),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(50, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
-    query = db.query(OutwardDC)
+    query = scope_to_user_locations(db.query(OutwardDC), user, OutwardDC.from_location_id)
     if status_filter:
         query = query.filter(OutwardDC.status == status_filter)
     if vendor_id:
@@ -47,8 +50,10 @@ def list_outward_dcs(
     if from_location_id:
         query = query.filter(OutwardDC.from_location_id == from_location_id)
     if search:
-        s = f"%{search.strip()}%"
-        query = query.filter((OutwardDC.dc_number.ilike(s)) | (OutwardDC.transporter.ilike(s)) | (OutwardDC.vehicle_number.ilike(s)))
+        s = f"%{clean_search(search)}%"
+        query = query.filter(
+            (OutwardDC.dc_number.ilike(s, escape="\\")) | (OutwardDC.transporter.ilike(s, escape="\\")) | (OutwardDC.vehicle_number.ilike(s, escape="\\"))
+        )
     
     dcs = query.order_by(OutwardDC.dispatch_date.desc()).offset(skip).limit(limit).all()
     out = []
@@ -84,9 +89,11 @@ def list_outward_dcs(
 @router.post("", response_model=Dict[str, Any], status_code=status.HTTP_201_CREATED)
 def create_outward_dc(
     dc_in: OutwardDCCreate,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin)
 ):
+    rate_limit("outward-dc-create", 60, 60, key="user")(request, user)
     if not check_location_permission(user, dc_in.from_location_id):
         raise HTTPException(status_code=403, detail="You are not authorized to dispatch materials from this facility.")
     
@@ -147,6 +154,8 @@ def create_outward_dc(
     db.refresh(dc)
 
     log_audit(db, user.id, "CREATE_OUTWARD_DC", "OutwardDC", dc.id, after={"dc_number": dc.dc_number})
+    log_security_event(EVENT_OUTWARD_CREATED, "success", user=user, request=request, resource_type="OutwardDC", resource_id=dc.id,
+                        detail=f"dc_number={dc.dc_number} items={len(dc.items)}")
     return {
         "id": dc.id,
         "dc_number": dc.dc_number,
@@ -158,7 +167,7 @@ def create_outward_dc(
 @router.get("/eligible-units/{catalog_id}", response_model=List[Dict[str, Any]])
 def get_eligible_units_for_dispatch(
     catalog_id: str,
-    from_location_id: str = Query(...),
+    from_location_id: str = Query(..., max_length=64),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
@@ -166,6 +175,8 @@ def get_eligible_units_for_dispatch(
     - Must be at the specified facility (from_location_id)
     - Must have status = 'In Stock'
     - Must have an active, undispatched inward receipt (is_dispatched == False)"""
+    if not can_read_record(user, from_location_id):
+        raise HTTPException(status_code=403, detail="You are not authorized to view units at this facility.")
     catalog = db.query(PartCatalog).filter((PartCatalog.id == catalog_id) | (PartCatalog.part_number == catalog_id)).first()
     if not catalog:
         raise HTTPException(status_code=404, detail="Part catalog not found")
@@ -174,7 +185,7 @@ def get_eligible_units_for_dispatch(
         PartUnit.catalog_id == catalog.id,
         PartUnit.current_location_id == from_location_id,
         PartUnit.current_status.in_(["In Stock", "Available", "Received"])
-    ).all()
+    ).limit(500).all()
 
     eligible = []
     for u in units:
@@ -205,6 +216,7 @@ def get_eligible_units_for_dispatch(
 def allocate_unit_to_outward_dc(
     dc_id: str,
     alloc_in: OutwardUnitAllocationCreate,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin)
 ):
@@ -214,6 +226,7 @@ def allocate_unit_to_outward_dc(
     2. A particular inward receipt must not be dispatched more than once!
     3. Unit must be currently 'In Stock' at the dispatch facility.
     4. Unit cannot be dispatched twice concurrently."""
+    rate_limit("allocate", 120, 60, key="user")(request, user)
     dc = db.query(OutwardDC).filter((OutwardDC.id == dc_id) | (OutwardDC.dc_number == dc_id)).first()
     if not dc:
         raise HTTPException(status_code=404, detail="Outward DC not found")
@@ -283,6 +296,29 @@ def allocate_unit_to_outward_dc(
 
     # Create allocation
     alloc_id = f"ALC-{datetime.datetime.utcnow().strftime('%Y%m%d%H%M%S%f')[:17]}"
+
+    # Atomic guards (single statements): the unit leaves its eligible state and the source
+    # receipt is marked dispatched only if no concurrent request has already done so.
+    claimed_unit = (
+        db.query(PartUnit)
+        .filter(PartUnit.id == unit.id, PartUnit.current_status == unit.current_status)
+        .update({"current_status": "In Transit"}, synchronize_session=False)
+    )
+    if claimed_unit != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"Unit {unit.uid} is no longer available for dispatch.")
+    claimed_receipt = (
+        db.query(InwardUnitReceipt)
+        .filter(InwardUnitReceipt.id == receipt.id, InwardUnitReceipt.is_dispatched == False)  # noqa: E712
+        .update({"is_dispatched": True}, synchronize_session=False)
+    )
+    if claimed_receipt != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=f"This inward receipt ({receipt.id}) has already been dispatched. Duplicate dispatch prohibited.",
+        )
+
     allocation = OutwardUnitAllocation(
         id=alloc_id,
         outward_dc_item_id=item.id,
@@ -299,10 +335,10 @@ def allocate_unit_to_outward_dc(
     )
     db.add(allocation)
 
-    # Mark source receipt as dispatched
+    # Mark source receipt as dispatched (already applied atomically above)
     receipt.is_dispatched = True
 
-    # Update physical unit status to In Transit
+    # Update physical unit status to In Transit (already applied atomically above)
     before_status = unit.current_status
     unit.current_status = "In Transit"
 
@@ -335,6 +371,8 @@ def allocate_unit_to_outward_dc(
     db.refresh(allocation)
 
     log_audit(db, user.id, "ALLOCATE_UNIT_DISPATCH", "OutwardUnitAllocation", allocation.id, after={"uid": unit.uid, "dc": dc.dc_number})
+    log_security_event(EVENT_DISPATCH, "success", user=user, request=request, resource_type="PartUnit", resource_id=unit.uid,
+                        detail=f"dc={dc.dc_number} receipt={receipt.id}")
 
     return {
         "allocation_id": allocation.id,
@@ -353,7 +391,7 @@ def get_outward_dc_detail(
     user: User = Depends(get_current_user)
 ):
     dc = db.query(OutwardDC).filter((OutwardDC.id == dc_id) | (OutwardDC.dc_number == dc_id)).first()
-    if not dc:
+    if not dc or not can_read_record(user, dc.from_location_id):
         raise HTTPException(status_code=404, detail="Outward DC not found")
     
     items_out = []
@@ -424,11 +462,13 @@ def get_outward_dc_detail(
 @router.get("/{dc_id}/challan.pdf")
 def get_outward_dc_pdf(
     dc_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
+    rate_limit("challan-pdf", 60, 60, key="user")(request, user)
     dc = db.query(OutwardDC).filter((OutwardDC.id == dc_id) | (OutwardDC.dc_number == dc_id)).first()
-    if not dc:
+    if not dc or not can_read_record(user, dc.from_location_id):
         raise HTTPException(status_code=404, detail="Outward DC not found")
     
     # Collect items for PDF
@@ -440,34 +480,48 @@ def get_outward_dc_pdf(
             pdf_items.append({
                 "part_id": u.uid if u else alc.part_unit_id,
                 "part_number": cat.part_number if cat else "",
-                "name": cat.name if cat else "",
+                "part_name": cat.name if cat else "",
                 "lot": u.lot_number if u else "",
                 "serial": u.serial_number if u else "",
-                "quantity": 1
+                "quantity_sent": alc.quantity_dispatched or 1,
+                "condition": "OK"
             })
 
-    from app.routers.settings import get_all_settings
-    company_settings = get_all_settings(db)
+    from app.models import SystemSetting
+    company_row = db.query(SystemSetting).filter(SystemSetting.key == "company_details").first()
+    company_details = company_row.value if company_row and isinstance(company_row.value, dict) else None
 
     pdf_bytes = generate_delivery_challan_pdf(
-        challan_number=dc.dc_number,
-        challan_date=dc.dispatch_date.strftime("%Y-%m-%d"),
-        from_location_name=dc.from_location.name if dc.from_location else dc.from_location_id,
-        from_address=dc.from_location.address if dc.from_location else "",
-        to_location_name=dc.vendor.name if dc.vendor else dc.vendor_id,
-        to_address=dc.vendor.address if dc.vendor and dc.vendor.address else "",
-        transporter=dc.transporter or "Direct Delivery",
-        vehicle_number=dc.vehicle_number or "",
-        driver_name=dc.driver_name or "",
-        driver_phone=dc.driver_phone or "",
-        gst_number=dc.vendor.gst_number if dc.vendor else "",
-        eway_bill=dc.eway_bill_number or "",
-        items=pdf_items,
-        company_info=company_settings
+        shipment_data={
+            "id": dc.id,
+            "challan_number": dc.dc_number,
+            "challan_date": dc.dispatch_date.strftime("%Y-%m-%d"),
+            "vehicle_number": dc.vehicle_number or "",
+            "driver_name": dc.driver_name or "",
+            "driver_phone": dc.driver_phone or "",
+            "transporter": dc.transporter or "Direct Delivery",
+            "gst_number": dc.vendor.gst_number if dc.vendor else "",
+            "eway_bill_number": dc.eway_bill_number or "",
+            "remarks": dc.remarks or ""
+        },
+        items_data=pdf_items,
+        from_loc_data={
+            "id": dc.from_location_id,
+            "name": dc.from_location.name if dc.from_location else dc.from_location_id,
+            "address": dc.from_location.address if dc.from_location else "",
+            "contact": dc.from_location.contact if dc.from_location else ""
+        },
+        to_loc_data={
+            "id": dc.vendor_id,
+            "name": dc.vendor.name if dc.vendor else dc.vendor_id,
+            "address": dc.vendor.address if dc.vendor and dc.vendor.address else "",
+            "contact": dc.vendor.contact_person if dc.vendor and dc.vendor.contact_person else ""
+        },
+        company_details=company_details
     )
 
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=DC_{dc.dc_number.replace('/', '_')}.pdf"}
+        headers={"Content-Disposition": f"attachment; filename=DC_{safe_filename_part(dc.dc_number.replace('/', '_'))}.pdf"}
     )

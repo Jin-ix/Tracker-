@@ -16,9 +16,10 @@ import {
   Printer,
   Plus,
   RefreshCw,
-  Boxes
+  Boxes,
+  Box
 } from 'lucide-react';
-import { Button, KpiCard, PageHeader, Section, StatusBadge } from '../../components/ui';
+import { Button, KpiCard, KpiSkeletonGrid, PageHeader, Section, StatusBadge } from '../../components/ui';
 
 export const StaffDashboard: React.FC = () => {
   const { user, selectedLocation } = useAuth();
@@ -26,6 +27,9 @@ export const StaffDashboard: React.FC = () => {
 
   const [stockSummary, setStockSummary] = useState<any>(null);
   const [recentMovements, setRecentMovements] = useState<any[]>([]);
+  const [openInwardDcs, setOpenInwardDcs] = useState<any[]>([]);
+  const [openOutwardDcs, setOpenOutwardDcs] = useState<any[]>([]);
+  const [movementCount, setMovementCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [searchUid, setSearchUid] = useState('');
   const [showRegisterModal, setShowRegisterModal] = useState(false);
@@ -35,12 +39,21 @@ export const StaffDashboard: React.FC = () => {
   const loadMetrics = async () => {
     try {
       setLoading(true);
-      const [summary, movements] = await Promise.all([
+      const [summary, movements, inwardList, outwardList] = await Promise.all([
         trackerApi.getStockSummary().catch(() => null),
         trackerApi.getStockMovements({ location_id: facility }).catch(() => []),
+        trackerApi.getInwardDCs({ location_id: facility }).catch(() => []),
+        trackerApi.getOutwardDCs({ from_location_id: facility }).catch(() => []),
       ]);
       setStockSummary(summary);
+      setMovementCount(Array.isArray(movements) ? movements.length : 0);
       setRecentMovements((movements || []).slice(0, 8));
+      setOpenInwardDcs(
+        (Array.isArray(inwardList) ? inwardList : []).filter((d: any) => ['Draft', 'Partial'].includes(d.status)).slice(0, 5)
+      );
+      setOpenOutwardDcs(
+        (Array.isArray(outwardList) ? outwardList : []).filter((d: any) => ['Draft', 'Allocated', 'Dispatched'].includes(d.status)).slice(0, 5)
+      );
     } catch (err) {
       console.error('Failed to load operational dashboard data', err);
     } finally {
@@ -60,17 +73,17 @@ export const StaffDashboard: React.FC = () => {
   };
 
   const availableCount =
-    (stockSummary?.status_breakdown?.['Available'] || 0) +
-    (stockSummary?.status_breakdown?.['In Stock'] || 0);
+    stockSummary?.available_stock ??
+    ((stockSummary?.by_status?.['Available'] || 0) + (stockSummary?.by_status?.['In Stock'] || 0));
   const inTransitCount =
-    (stockSummary?.status_breakdown?.['Dispatched'] || 0) +
-    (stockSummary?.status_breakdown?.['In Transit'] || 0);
+    stockSummary?.in_transit_stock ??
+    ((stockSummary?.by_status?.['Dispatched'] || 0) + (stockSummary?.by_status?.['In Transit'] || 0));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageHeader
-        title={`Operations Hub — ${facility}`}
-        subtitle={`Operator workstation for ${user?.name || user?.username}. Execute inward receipts, outward dispatches, QR scans & label prints.`}
+        title={`Shop-Floor Operations — ${facility}`}
+        subtitle={`Authorized workspace for ${user?.name || user?.username}. Execute inward receiving, outward dispatches, QR scans, and label printing.`}
         badge={<span className="badge badge-navy font-mono uppercase">FACILITY: {facility}</span>}
         action={
           <>
@@ -89,23 +102,24 @@ export const StaffDashboard: React.FC = () => {
               onClick={() => setShowRegisterModal(true)}
               leftIcon={<Plus className="w-3.5 h-3.5" />}
             >
-              Register New Part & QR
+              Register Unit &amp; QR
             </Button>
           </>
         }
       />
 
-      {/* Quick Part Passport Lookup Bar */}
-      <div className="card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      {/* UID Lookup & Direct Operational Actions */}
+      <div className="card p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <form onSubmit={handleUidLookup} className="flex-1 max-w-lg flex items-center gap-2">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
             <input
               type="text"
               value={searchUid}
               onChange={(e) => setSearchUid(e.target.value)}
-              placeholder="Enter Part UID (e.g. PRT-2026-000001) to open Digital Passport..."
-              className="input pl-9 font-mono text-xs h-9"
+              aria-label="Enter Part UID for Digital Passport lookup"
+              placeholder="Scan or type Part UID (e.g. PRT-2026-000001)..."
+              className="input pl-8 font-mono text-xs h-9"
             />
           </div>
           <Button type="submit" variant="primary" size="md" rightIcon={<ChevronRight className="w-3.5 h-3.5" />}>
@@ -114,172 +128,154 @@ export const StaffDashboard: React.FC = () => {
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="success" size="md" onClick={() => navigate('/operations/inward?new=1')} leftIcon={<ArrowDownLeft className="w-3.5 h-3.5" />}>
+            Receive Parts
+          </Button>
+          <Button variant="primary" size="md" onClick={() => navigate('/operations/outward?new=1')} leftIcon={<ArrowUpRight className="w-3.5 h-3.5" />}>
+            Dispatch Parts
+          </Button>
           <Button variant="secondary" size="md" onClick={() => navigate('/scan')} leftIcon={<QrCode className="w-3.5 h-3.5" />}>
-            Launch QR Scanner
+            QR Scanner
+          </Button>
+          <Button variant="secondary" size="md" onClick={() => navigate('/operations/parts')} leftIcon={<Box className="w-3.5 h-3.5" />}>
+            UID Registry
           </Button>
           <Button variant="secondary" size="md" onClick={() => navigate('/operations/labels')} leftIcon={<Printer className="w-3.5 h-3.5" />}>
-            Thermal Labels
+            Labels
           </Button>
         </div>
       </div>
 
       {/* KPI Snapshot */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <KpiCard label="Total Tracked Units" value={stockSummary?.total_units || 0} color="navy" icon={<Boxes className="w-4 h-4" />} />
-        <KpiCard label="Available / In Stock" value={availableCount} color="green" icon={<CheckCircle2 className="w-4 h-4" />} />
-        <KpiCard label="Dispatched / In Transit" value={inTransitCount} color="purple" icon={<Truck className="w-4 h-4" />} />
-        <KpiCard label="Total Ledger Moves" value={stockSummary?.total_movement_events || 0} color="blue" icon={<History className="w-4 h-4" />} />
-      </div>
+      {loading && !stockSummary ? (
+        <KpiSkeletonGrid count={4} />
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <KpiCard label="Total Tracked Units" value={stockSummary?.total_units || 0} color="navy" icon={<Boxes className="w-4 h-4" />} />
+          <KpiCard label="Available / In Stock" value={availableCount} color="green" icon={<CheckCircle2 className="w-4 h-4" />} />
+          <KpiCard label="Dispatched / In Transit" value={inTransitCount} color="blue" icon={<Truck className="w-4 h-4" />} />
+          <KpiCard label="Facility Ledger Moves" value={movementCount} color="slate" icon={<History className="w-4 h-4" />} />
+        </div>
+      )}
 
-      {/* Dual Operational Choices */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div className="card p-5 flex flex-col justify-between border-t-2 border-t-emerald-600">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
-                <ArrowDownLeft className="w-5 h-5" />
-              </div>
-              <span className="badge badge-green font-mono text-[10px] uppercase">Inbound Receiving</span>
-            </div>
-            <h2 className="text-base font-bold text-slate-900">Inward Operations & Returns</h2>
-            <p className="text-xs text-slate-600 mt-1 mb-4 leading-relaxed">
-              Receive vendor consignments, record serialized unit receipts, track discrepancies, upload inspection attachments, and log returns while preserving permanent UIDs.
-            </p>
-            <div className="space-y-1.5 text-xs text-slate-700 mb-5">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Multi-item Inward Delivery Challan receiving</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Serialized UID & opaque signed PT2 QR tag generation</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Partial & multi-return reconciliation against dispatches</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-slate-100">
-            <Button
-              variant="success"
-              size="md"
-              className="w-full"
+      {/* Facility Work Queues */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Section
+          title={`Pending Inward DCs (${facility})`}
+          subtitle="Open or partially received consignments"
+          action={
+            <button
+              type="button"
               onClick={() => navigate('/operations/inward')}
-              rightIcon={<ChevronRight className="w-4 h-4" />}
+              className="text-xs font-semibold text-[#2563EB] hover:underline"
             >
-              Launch Inward Workflow
-            </Button>
-          </div>
-        </div>
-
-        <div className="card p-5 flex flex-col justify-between border-t-2 border-t-[#0F172A]">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[#0F172A]">
-                <ArrowUpRight className="w-5 h-5" />
-              </div>
-              <span className="badge badge-navy font-mono text-[10px] uppercase">Outbound Dispatch</span>
+              Manage Inward
+            </button>
+          }
+        >
+          {openInwardDcs.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#64748B] dark:text-slate-400">
+              No pending inward DCs at {facility}.
             </div>
-            <h2 className="text-base font-bold text-slate-900">Outward Delivery Challans</h2>
-            <p className="text-xs text-slate-600 mt-1 mb-4 leading-relaxed">
-              Create structured Outward Delivery Challans with expected return dates, select or QR-scan eligible units from stock, block double dispatch, and export PDFs.
-            </p>
-            <div className="space-y-1.5 text-xs text-slate-700 mb-5">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#0F172A] shrink-0" />
-                <span>Source inward receipt chaining prevents duplicate dispatch</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#0F172A] shrink-0" />
-                <span>QR scan verification inside allocation workflow</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#0F172A] shrink-0" />
-                <span>Official printable Delivery Challan PDF</span>
-              </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-[#1E2E47]">
+              {openInwardDcs.map((dc) => (
+                <div key={dc.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-[#172033] dark:text-white">{dc.dc_number}</span>
+                      <StatusBadge status={dc.status} />
+                    </div>
+                    <p className="text-[11px] text-[#64748B] dark:text-slate-400 truncate mt-0.5">
+                      {dc.vendor_name || dc.vendor_id} · {dc.purpose}
+                    </p>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => navigate('/operations/inward')}>
+                    Receive
+                  </Button>
+                </div>
+              ))}
             </div>
-          </div>
+          )}
+        </Section>
 
-          <div className="pt-3 border-t border-slate-100">
-            <Button
-              variant="primary"
-              size="md"
-              className="w-full"
+        <Section
+          title={`Pending Outward DCs (${facility})`}
+          subtitle="Draft, allocated, or in-transit dispatches"
+          action={
+            <button
+              type="button"
               onClick={() => navigate('/operations/outward')}
-              rightIcon={<ChevronRight className="w-4 h-4" />}
+              className="text-xs font-semibold text-[#2563EB] hover:underline"
             >
-              Launch Outward Workflow
-            </Button>
-          </div>
-        </div>
+              Manage Outward
+            </button>
+          }
+        >
+          {openOutwardDcs.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#64748B] dark:text-slate-400">
+              No active outward DCs at {facility}.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-[#1E2E47]">
+              {openOutwardDcs.map((dc) => (
+                <div key={dc.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-[#172033] dark:text-white">{dc.dc_number}</span>
+                      <StatusBadge status={dc.status} />
+                    </div>
+                    <p className="text-[11px] text-[#64748B] dark:text-slate-400 truncate mt-0.5">
+                      {dc.vendor_name || dc.vendor_id} · {dc.purpose}
+                    </p>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => navigate('/operations/outward')}>
+                    Dispatch
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Section>
       </div>
 
-      {/* Quick Tools Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {[
-          { to: '/scan', icon: QrCode, title: 'Optical QR Scanner', sub: 'Context-aware shop floor actions' },
-          { to: '/operations/labels', icon: Printer, title: 'Thermal Label Generator', sub: '50×30mm stickers & A4 sheets' },
-          { to: '/scan/batch', icon: Truck, title: 'Consignment Batch Mode', sub: 'High-volume challan receiving' },
-          { to: '/scan/my-history', icon: History, title: 'My Scan & Event Log', sub: 'Audit your operator transactions' },
-        ].map((item) => {
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.to}
-              to={item.to}
-              className="card p-3.5 hover:border-slate-300 hover:shadow-card-md flex items-center gap-3 transition"
-            >
-              <div className="p-2.5 rounded-lg bg-slate-100 text-[#0F172A] border border-slate-200 shrink-0">
-                <Icon className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <span className="text-xs font-bold text-slate-900 block truncate">{item.title}</span>
-                <span className="text-[11px] text-slate-500 block truncate">{item.sub}</span>
-              </div>
-            </Link>
-          );
-        })}
-      </div>
-
-      {/* Recent Movements at Facility */}
+      {/* Live Facility Ledger */}
       <Section
-        title={`Live Facility Audit Ledger (${facility})`}
-        subtitle="Immutable chronological log of recent physical movements"
+        title={`Live Facility Ledger (${facility})`}
+        subtitle="Chronological log of recent physical movements"
         action={
-          <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-700 font-semibold">
-            <ShieldCheck className="w-3.5 h-3.5" />
+          <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#16A34A] dark:text-emerald-400 font-semibold">
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             Append-Only
           </span>
         }
       >
         {recentMovements.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-400">
+          <div className="py-10 text-center text-xs text-[#64748B] dark:text-slate-400">
             No movements recorded for facility {facility} yet.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-[#1E2E47]">
             {recentMovements.map((m: any) => (
-              <div key={m.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-slate-50">
+              <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="badge badge-navy font-mono text-[10px] uppercase">{m.movement_type}</span>
                     <Link
                       to={`/parts/${encodeURIComponent(m.uid || m.part_unit_id)}`}
-                      className="font-mono font-bold text-[#0F172A] hover:underline"
+                      className="font-mono font-bold text-[#2563EB] hover:underline"
                     >
                       {m.uid || m.part_unit_id}
                     </Link>
                     <StatusBadge status={m.after_status} dot={false} />
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">{m.notes}</p>
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">{m.notes}</p>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="text-[10px] font-mono text-slate-400">
+                  <div className="text-[10px] font-mono text-[#64748B] dark:text-slate-400">
                     {String(m.timestamp || '').slice(0, 19).replace('T', ' ')}
                   </div>
-                  <div className="text-[11px] text-slate-500">by {m.performed_by}</div>
+                  <div className="text-[11px] text-[#64748B] dark:text-slate-400">by {m.performed_by}</div>
                 </div>
               </div>
             ))}

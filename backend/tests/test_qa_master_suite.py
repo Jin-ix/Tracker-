@@ -1,3 +1,4 @@
+from tests.fixtures import TEST_PASSWORDS as P
 import uuid
 import datetime
 import pytest
@@ -20,7 +21,7 @@ def _ensure_seeded():
 def _login(username: str, password: str) -> dict:
     r = client.post("/api/auth/login", json={"username": username, "password": password})
     assert r.status_code == 200, f"Login failed for {username}: {r.text}"
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return {"Authorization": f"Bearer {r.cookies.get("tracker_session")}"}
 
 
 def test_security_auth_unauthenticated_and_expired_token():
@@ -38,9 +39,9 @@ def test_security_auth_unauthenticated_and_expired_token():
 
 
 def test_security_rbac_escalation_and_facility_isolation():
-    op1_hdr = _login("operator1", "1234")  # Assigned PLANT-1
-    op2_hdr = _login("operator2", "5678")  # Assigned WH-CENTRAL
-    viewer_hdr = _login("viewer", "Viewer@123")
+    op1_hdr = _login("operator1", P["operator1"])  # Assigned PLANT-1
+    op2_hdr = _login("operator2", P["operator2"])  # Assigned WH-CENTRAL
+    viewer_hdr = _login("viewer", P["viewer"])
 
     # Staff/Operator blocked from Admin settings, users, catalog creation, business-party creation
     assert client.get("/api/settings", headers=op1_hdr).status_code == 403
@@ -71,7 +72,7 @@ def test_security_rbac_escalation_and_facility_isolation():
 
 
 def test_security_sqli_probes_and_malicious_upload_blocking():
-    admin_hdr = _login("admin", "Admin@123")
+    admin_hdr = _login("admin", P["admin"])
 
     # SQL injection probes in search and login
     sqli_login = client.post("/api/auth/login", json={"username": "admin' OR '1'='1", "password": "' OR '1'='1"})
@@ -95,25 +96,32 @@ def test_security_sqli_probes_and_malicious_upload_blocking():
         )
         assert r_bad.status_code == 400, f"Expected 400 for {bad_name}, got {r_bad.status_code}: {r_bad.text}"
 
-    # Valid PNG upload succeeds and response on /api/files sets hardening headers
+    # A valid PNG uploads successfully when attached to an existing record. Stored files are
+    # private: anonymous access is denied and authenticated access is hardened.
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), color=(15, 23, 42)).save(buf, format="PNG")
     r_ok = client.post(
         "/api/attachments/upload",
         headers=admin_hdr,
-        data={"entity_type": "part_unit", "entity_id": "PRT-QA-FILETEST", "doc_type": "photo"},
-        files={"file": ("../dir_traversal_safe.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        data={"entity_type": "part_unit", "entity_id": "PRT-2026-000001", "doc_type": "photo"},
+        files={"file": ("../dir_traversal_safe.png", buf.getvalue(), "image/png")},
     )
     assert r_ok.status_code == 201, r_ok.text
     att_url = r_ok.json()["url"]
     assert ".." not in att_url
-    f_res = client.get(att_url)
+    assert TestClient(app).get(att_url).status_code == 401  # anonymous: no session cookie
+    f_res = client.get(att_url, headers=admin_hdr)
     assert f_res.status_code == 200
     assert f_res.headers.get("x-content-type-options") == "nosniff"
     assert "sandbox" in (f_res.headers.get("content-security-policy") or "")
 
 
 def test_validation_quantities_over_receipt_and_wrong_catalog():
-    admin_hdr = _login("admin", "Admin@123")
-    op1_hdr = _login("operator1", "1234")
+    admin_hdr = _login("admin", P["admin"])
+    op1_hdr = _login("operator1", P["operator1"])
     tag = uuid.uuid4().hex[:6].upper()
 
     # Create dual-role party & 2 catalog parts
@@ -248,8 +256,8 @@ def test_validation_quantities_over_receipt_and_wrong_catalog():
 
 
 def test_qr_tamper_detection_and_db_append_only_integrity():
-    admin_hdr = _login("admin", "Admin@123")
-    op1_hdr = _login("operator1", "1234")
+    admin_hdr = _login("admin", P["admin"])
+    op1_hdr = _login("operator1", P["operator1"])
     tag = uuid.uuid4().hex[:6].upper()
 
     cat_res = client.post("/api/part-catalog", headers=admin_hdr, json={

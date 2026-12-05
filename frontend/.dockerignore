@@ -1,0 +1,10 @@
+# Never copy local dependencies, build output or environment files into the image.
+node_modules/
+dist/
+.vite/
+.env
+.env.*
+*.env
+.git/
+tests/
+screenshots/

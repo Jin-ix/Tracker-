@@ -1,3 +1,4 @@
+from tests.fixtures import TEST_PASSWORDS as P, bearer_token
 import pytest
 import datetime
 from fastapi.testclient import TestClient
@@ -18,18 +19,11 @@ def setup_db():
     seed_database()
 
 def get_tokens():
-    r_admin = client.post("/api/auth/login", json={"username": "admin", "password": "Admin@123"})
-    r_viewer = client.post("/api/auth/login", json={"username": "viewer", "password": "Viewer@123"})
-    r_staff = client.post("/api/auth/login", json={"username": "operator1", "password": "1234"})
-    
-    assert r_admin.status_code == 200
-    assert r_viewer.status_code == 200
-    assert r_staff.status_code == 200
-    
+    # Each token is captured right after its own login (the client cookie jar is shared).
     return {
-        "admin": r_admin.json()["access_token"],
-        "viewer": r_viewer.json()["access_token"],
-        "staff": r_staff.json()["access_token"]
+        "admin": bearer_token(client, "admin"),
+        "viewer": bearer_token(client, "viewer"),
+        "staff": bearer_token(client, "operator1"),
     }
 
 def test_stock_movements_immutability():

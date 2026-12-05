@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowDownLeft, Plus, RefreshCw, Eye, CheckCircle2,
   AlertTriangle, Building, FileText, Printer, ChevronRight,
@@ -9,7 +9,7 @@ import { trackerApi } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
-  PageHeader, DataTable, DataTableColumn, StatusBadge, Button, Modal
+  PageHeader, DataTable, DataTableColumn, StatusBadge, Button, Modal, ConfirmDialog
 } from '../../components/ui';
 import type { BusinessParty, PartCatalog, Attachment } from '../../types';
 
@@ -17,14 +17,20 @@ export const InwardOperations: React.FC = () => {
   const { user, selectedLocation } = useAuth();
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
+  const isViewer = user?.role === 'viewer';
+  const canWrite = user?.role === 'admin' || user?.role === 'staff' || user?.role === 'operator';
+  const canViewAllFacilities = isAdmin || isViewer;
   const assignedFacility = user?.assigned_locations?.[0] || 'PLANT-1';
-  const defaultFacility = isAdmin
+  const defaultFacility = canViewAllFacilities
     ? (selectedLocation && selectedLocation !== 'ALL' ? selectedLocation : 'ALL')
     : (selectedLocation && selectedLocation !== 'ALL' ? selectedLocation : assignedFacility);
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [facilityFilter, setFacilityFilter] = useState<string>(defaultFacility);
   const [statusFilter, setStatusFilter] = useState<string>('');
-  const [locations, setLocations] = useState<string[]>(['PLANT-1', 'PLANT-2', 'WH-CENTRAL', 'CLIENT-SITE']);
+  const [vendorFilter, setVendorFilter] = useState<string>('');
+  const [dateFilter, setDateFilter] = useState<string>('');
+  const [locations, setLocations] = useState<string[]>([]);
 
   const [dcs, setDcs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,16 +75,17 @@ export const InwardOperations: React.FC = () => {
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [receiptSuccess, setReceiptSuccess] = useState<string | null>(null);
   const [receiptSubmitting, setReceiptSubmitting] = useState(false);
+  const [confirmDefectOpen, setConfirmDefectOpen] = useState(false);
 
   useEffect(() => {
     if (selectedLocation) {
-      if (isAdmin) {
+      if (canViewAllFacilities) {
         setFacilityFilter(selectedLocation);
       } else if (selectedLocation !== 'ALL') {
         setFacilityFilter(selectedLocation);
       }
     }
-  }, [selectedLocation, isAdmin]);
+  }, [selectedLocation, canViewAllFacilities]);
 
   useEffect(() => {
     trackerApi.getLocations()
@@ -121,6 +128,28 @@ export const InwardOperations: React.FC = () => {
 
   useEffect(() => {
     const vendors = parties.filter((p) => p.type === 'vendor' || p.type === 'both');
+
+  useEffect(() => {
+    if (searchParams.get('new') === '1' && canWrite && !loading) {
+      setCreateError(null);
+      setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
+      if (vendors.length > 0 && !newVendorId) setNewVendorId(vendors[0].id);
+      if (catalogue.length > 0 && !newItems[0]?.catalog_id) {
+        setNewItems([{ catalog_id: catalogue[0].id, expected_quantity: 1, item_purpose: 'Standard Inward', remarks: '' }]);
+      }
+      setShowCreateModal(true);
+      searchParams.delete('new');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, canWrite, loading]);
+
+  const filteredDcs = useMemo(() => {
+    return dcs.filter((dc) => {
+      if (vendorFilter && dc.vendor_id !== vendorFilter && dc.client_id !== vendorFilter) return false;
+      if (dateFilter && String(dc.received_date || '').slice(0, 10) !== dateFilter) return false;
+      return true;
+    });
+  }, [dcs, vendorFilter, dateFilter]);
     if (vendors.length > 0 && !newVendorId) {
       setNewVendorId(vendors[0].id);
     }
@@ -238,9 +267,8 @@ export const InwardOperations: React.FC = () => {
     }
   };
 
-  const handleRecordReceipt = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedDC || !selectedItemForReceipt) return;
+  const submitReceiptConfirmed = async () => {
+    if (!selectedDC || !selectedItemForReceipt || receiptSubmitting) return;
     setReceiptError(null);
     setReceiptSuccess(null);
     setReceiptSubmitting(true);
@@ -282,6 +310,16 @@ export const InwardOperations: React.FC = () => {
     }
   };
 
+  const handleRecordReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedDC || !selectedItemForReceipt || receiptSubmitting) return;
+    if (recInspection === 'Rejected' || recCondition === 'Damaged') {
+      setConfirmDefectOpen(true);
+      return;
+    }
+    await submitReceiptConfirmed();
+  };
+
   const addItemRow = () => {
     const defaultCat = catalogue[0]?.id || '';
     setNewItems([...newItems, { catalog_id: defaultCat, expected_quantity: 1, item_purpose: '', remarks: '' }]);
@@ -309,7 +347,7 @@ export const InwardOperations: React.FC = () => {
       render: (dc) => (
         <button
           onClick={() => handleOpenDCDetail(dc.id)}
-          className="font-mono font-semibold text-navy-900 hover:text-navy-700 hover:underline text-left"
+          className="font-mono font-semibold text-[#172033] dark:text-white hover:text-[#2563EB] dark:text-blue-400 hover:underline text-left"
         >
           {dc.dc_number}
         </button>
@@ -320,7 +358,7 @@ export const InwardOperations: React.FC = () => {
       header: 'Supplying Vendor',
       sortable: true,
       render: (dc) => (
-        <div className="flex items-center gap-1.5 text-slate-800">
+        <div className="flex items-center gap-1.5 text-[#172033] dark:text-slate-100">
           <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <span className="truncate max-w-[180px]">{dc.vendor_name || 'N/A'}</span>
         </div>
@@ -331,7 +369,7 @@ export const InwardOperations: React.FC = () => {
       header: 'Facility',
       sortable: true,
       render: (dc) => (
-        <span className="font-mono text-xs text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+        <span className="font-mono text-xs text-[#172033] dark:text-slate-200 bg-slate-100 dark:bg-[#17243A] px-2 py-0.5 rounded">
           {dc.receiving_location_name}
         </span>
       )
@@ -341,7 +379,7 @@ export const InwardOperations: React.FC = () => {
       header: 'Client Ref',
       sortable: true,
       render: (dc) => dc.client_name ? (
-        <span className="text-slate-700 text-xs">{dc.client_name}</span>
+        <span className="text-[#172033] dark:text-slate-200 text-xs">{dc.client_name}</span>
       ) : (
         <span className="text-slate-400 text-xs">—</span>
       )
@@ -351,7 +389,7 @@ export const InwardOperations: React.FC = () => {
       header: 'Purpose',
       sortable: true,
       render: (dc) => (
-        <span className="text-slate-600 max-w-[200px] truncate block" title={dc.purpose}>
+        <span className="text-[#64748B] dark:text-slate-300 max-w-[200px] truncate block" title={dc.purpose}>
           {dc.purpose}
         </span>
       )
@@ -361,7 +399,7 @@ export const InwardOperations: React.FC = () => {
       header: 'Date',
       sortable: true,
       render: (dc) => (
-        <span className="font-mono text-xs text-slate-500">
+        <span className="font-mono text-xs text-[#64748B] dark:text-slate-400">
           {String(dc.received_date || '').slice(0, 10)}
         </span>
       )
@@ -383,7 +421,7 @@ export const InwardOperations: React.FC = () => {
                 style={{ width: `${pct}%` }}
               />
             </div>
-            <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
+            <span className="font-mono text-xs font-semibold text-[#172033] dark:text-slate-200 tabular-nums">
               {received}/{expected}
             </span>
           </div>
@@ -409,7 +447,7 @@ export const InwardOperations: React.FC = () => {
           onClick={() => handleOpenDCDetail(dc.id)}
         >
           <Eye className="w-3.5 h-3.5" />
-          <span>Process</span>
+          <span>{canWrite ? 'Process' : 'View'}</span>
         </Button>
       )
     }
@@ -417,19 +455,41 @@ export const InwardOperations: React.FC = () => {
 
   const vendors = parties.filter((p) => p.type === 'vendor' || p.type === 'both');
 
+  useEffect(() => {
+    if (searchParams.get('new') === '1' && canWrite && !loading) {
+      setCreateError(null);
+      setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
+      if (vendors.length > 0 && !newVendorId) setNewVendorId(vendors[0].id);
+      if (catalogue.length > 0 && !newItems[0]?.catalog_id) {
+        setNewItems([{ catalog_id: catalogue[0].id, expected_quantity: 1, item_purpose: 'Standard Inward', remarks: '' }]);
+      }
+      setShowCreateModal(true);
+      searchParams.delete('new');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, canWrite, loading]);
+
+  const filteredDcs = useMemo(() => {
+    return dcs.filter((dc) => {
+      if (vendorFilter && dc.vendor_id !== vendorFilter && dc.client_id !== vendorFilter) return false;
+      if (dateFilter && String(dc.received_date || '').slice(0, 10) !== dateFilter) return false;
+      return true;
+    });
+  }, [dcs, vendorFilter, dateFilter]);
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Inward Delivery Challans"
         subtitle={
-          isAdmin && facilityFilter === 'ALL'
+          canViewAllFacilities && facilityFilter === 'ALL'
             ? 'Receiving & UID registration ledger across all facilities'
             : `Receiving, inspection & UID registration at ${facilityFilter}`
         }
         badge={
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-[#16A34A] dark:text-emerald-400 border border-emerald-200">
             <ArrowDownLeft className="w-3.5 h-3.5" />
-            Receiving
+            {isViewer ? 'Read-Only' : 'Receiving'}
           </span>
         }
         action={
@@ -438,46 +498,48 @@ export const InwardOperations: React.FC = () => {
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setCreateError(null);
-                setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
-                if (vendors.length > 0 && (!newVendorId || !vendors.some((v) => v.id === newVendorId))) {
-                  setNewVendorId(vendors[0].id);
-                }
-                if (catalogue.length > 0 && (!newItems[0]?.catalog_id || !catalogue.some((c) => c.id === newItems[0]?.catalog_id))) {
-                  setNewItems([{ catalog_id: catalogue[0].id, expected_quantity: 1, item_purpose: 'Standard Inward', remarks: '' }]);
-                }
-                setShowCreateModal(true);
-              }}
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Inward DC</span>
-            </Button>
+            {canWrite && (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCreateError(null);
+                  setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
+                  if (vendors.length > 0 && (!newVendorId || !vendors.some((v) => v.id === newVendorId))) {
+                    setNewVendorId(vendors[0].id);
+                  }
+                  if (catalogue.length > 0 && (!newItems[0]?.catalog_id || !catalogue.some((c) => c.id === newItems[0]?.catalog_id))) {
+                    setNewItems([{ catalog_id: catalogue[0].id, expected_quantity: 1, item_purpose: 'Standard Inward', remarks: '' }]);
+                  }
+                  setShowCreateModal(true);
+                }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Inward DC</span>
+              </Button>
+            )}
           </div>
         }
       />
 
       {/* Register Table */}
       <DataTable
-        data={dcs}
+        data={filteredDcs}
         columns={columns}
         rowKey={(dc) => dc.id}
         loading={loading}
         searchableKeys={(dc) => [dc.dc_number || '', dc.vendor_name || '', dc.client_name || '', dc.purpose || '', dc.receiving_location_name || '', dc.status || '']}
-        searchPlaceholder="Search DC number, vendor, purpose..."
+        searchPlaceholder="Search DC number, vendor, client, purpose..."
         exportFilename="inward_delivery_challans"
         emptyTitle="No inward delivery challans found"
         emptyDescription="Create a new inward DC to receive incoming parts and generate unique QR UIDs."
         toolbarFilters={
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && (
+            {canViewAllFacilities && (
               <select
                 value={facilityFilter}
                 onChange={(e) => setFacilityFilter(e.target.value)}
                 aria-label="Filter by facility"
-                className="input py-1.5 text-xs w-40"
+                className="input py-1 text-xs h-8 w-36"
               >
                 <option value="ALL">All Facilities</option>
                 {locations.map((loc) => (
@@ -486,10 +548,28 @@ export const InwardOperations: React.FC = () => {
               </select>
             )}
             <select
+              value={vendorFilter}
+              onChange={(e) => setVendorFilter(e.target.value)}
+              aria-label="Filter by client or vendor"
+              className="input py-1 text-xs h-8 w-40"
+            >
+              <option value="">All Clients / Vendors</option>
+              {parties.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <input
+              type="date"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              aria-label="Filter by received date"
+              className="input py-1 text-xs h-8 w-36 font-mono"
+            />
+            <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               aria-label="Filter by status"
-              className="input py-1.5 text-xs w-40"
+              className="input py-1 text-xs h-8 w-36"
             >
               <option value="">All Statuses</option>
               <option value="Draft">Draft</option>
@@ -502,36 +582,36 @@ export const InwardOperations: React.FC = () => {
 
       {/* Selected Inward DC Detail Panel */}
       {loadingDetail && (
-        <div className="card p-6 text-center text-xs text-slate-500">
+        <div className="card p-6 text-center text-xs text-[#64748B] dark:text-slate-400">
           Loading inward challan detail...
         </div>
       )}
 
       {selectedDC && !loadingDetail && (
         <div className="card p-5 space-y-6 border-l-4 border-l-emerald-600">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200 gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#E2E8F0] dark:border-[#24344D] gap-3">
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-lg font-bold text-slate-900 font-mono">{selectedDC.dc_number}</h3>
+                <h3 className="text-lg font-bold text-[#172033] dark:text-white font-mono">{selectedDC.dc_number}</h3>
                 <StatusBadge status={selectedDC.status} />
-                <span className="font-mono text-xs text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                <span className="font-mono text-xs text-[#64748B] dark:text-slate-300 bg-slate-100 dark:bg-[#17243A] px-2 py-0.5 rounded">
                   {selectedDC.receiving_location_name}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 mt-1">
-                Supplied by <strong className="text-slate-900">{selectedDC.vendor_name}</strong>
-                {selectedDC.client_name && <> · Client ref <strong className="text-slate-900">{selectedDC.client_name}</strong></>}
+              <p className="text-xs text-[#64748B] dark:text-slate-300 mt-1">
+                Supplied by <strong className="text-[#172033] dark:text-white">{selectedDC.vendor_name}</strong>
+                {selectedDC.client_name && <> · Client ref <strong className="text-[#172033] dark:text-white">{selectedDC.client_name}</strong></>}
                 {selectedDC.purpose && <> · {selectedDC.purpose}</>}
               </p>
             </div>
 
             <div className="flex items-center gap-4">
               <div className="text-right">
-                <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">
+                <span className="text-[10px] text-[#64748B] dark:text-slate-400 uppercase tracking-wider block font-semibold">
                   Received / Expected
                 </span>
                 <span
-                  className={`text-sm font-bold font-mono tabular-nums ${selectedDC.discrepancy > 0 ? 'text-amber-700' : 'text-emerald-700'
+                  className={`text-sm font-bold font-mono tabular-nums ${selectedDC.discrepancy > 0 ? 'text-[#D97706] dark:text-amber-400' : 'text-[#16A34A] dark:text-emerald-400'
                     }`}
                 >
                   {selectedDC.total_received} / {selectedDC.total_expected} ({selectedDC.discrepancy} pending)
@@ -540,7 +620,7 @@ export const InwardOperations: React.FC = () => {
 
               <button
                 onClick={() => setSelectedDC(null)}
-                className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                className="p-1.5 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] text-[#64748B] dark:text-slate-400 hover:text-[#172033] dark:text-white hover:bg-slate-100 dark:bg-[#17243A]"
                 title="Close DC detail"
               >
                 <X className="w-4 h-4" />
@@ -550,12 +630,12 @@ export const InwardOperations: React.FC = () => {
 
           {/* Line Items Table */}
           <div className="space-y-2.5">
-            <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-              <Boxes className="w-4 h-4 text-emerald-700" />
+            <h4 className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+              <Boxes className="w-4 h-4 text-[#16A34A] dark:text-emerald-400" />
               <span>Line Items & Unit Receiving</span>
             </h4>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <div className="overflow-x-auto rounded-lg border border-[#E2E8F0] dark:border-[#24344D]">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -566,34 +646,36 @@ export const InwardOperations: React.FC = () => {
                     <th className="text-center">Expected</th>
                     <th className="text-center">Received</th>
                     <th className="text-center">Outstanding</th>
-                    <th className="text-right">Action</th>
+                    {canWrite && <th className="text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {selectedDC.items?.map((itm: any) => (
                     <tr key={itm.id}>
-                      <td className="font-mono font-semibold text-slate-900">{itm.part_number}</td>
-                      <td className="text-slate-700">{itm.part_name}</td>
-                      <td className="text-slate-500">{itm.material || '—'}</td>
-                      <td className="text-slate-600">{itm.item_purpose || 'Standard'}</td>
-                      <td className="text-center font-mono font-semibold text-slate-800">{itm.expected_quantity}</td>
-                      <td className="text-center font-mono font-semibold text-emerald-700">{itm.received_quantity}</td>
-                      <td className="text-center font-mono font-semibold text-amber-700">{itm.outstanding_quantity}</td>
-                      <td className="text-right">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => {
-                            setSelectedItemForReceipt(itm);
-                            setReceiptError(null);
-                            setReceiptSuccess(null);
-                            setShowReceiptModal(true);
-                          }}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Receive Unit</span>
-                        </Button>
-                      </td>
+                      <td className="font-mono font-semibold text-[#172033] dark:text-white">{itm.part_number}</td>
+                      <td className="text-[#172033] dark:text-slate-200">{itm.part_name}</td>
+                      <td className="text-[#64748B] dark:text-slate-400">{itm.material || '—'}</td>
+                      <td className="text-[#64748B] dark:text-slate-300">{itm.item_purpose || 'Standard'}</td>
+                      <td className="text-center font-mono font-semibold text-[#172033] dark:text-slate-100">{itm.expected_quantity}</td>
+                      <td className="text-center font-mono font-semibold text-[#16A34A] dark:text-emerald-400">{itm.received_quantity}</td>
+                      <td className="text-center font-mono font-semibold text-[#D97706] dark:text-amber-400">{itm.outstanding_quantity}</td>
+                      {canWrite && (
+                        <td className="text-right">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => {
+                              setSelectedItemForReceipt(itm);
+                              setReceiptError(null);
+                              setReceiptSuccess(null);
+                              setShowReceiptModal(true);
+                            }}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Receive Unit</span>
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -602,14 +684,14 @@ export const InwardOperations: React.FC = () => {
           </div>
 
           {/* Physical Units Received */}
-          <div className="space-y-3 pt-4 border-t border-slate-200">
-            <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+          <div className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#24344D]">
+            <h4 className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#16A34A] dark:text-emerald-400" />
               <span>Physical Units Received Under This Challan</span>
             </h4>
 
             {(!selectedDC.items || selectedDC.items.every((i: any) => !i.receipts || i.receipts.length === 0)) ? (
-              <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+              <div className="p-6 text-center text-xs text-[#64748B] dark:text-slate-400 bg-[#F8FAFC] dark:bg-[#17243A] rounded-lg border border-dashed border-slate-300">
                 No unit receipts recorded yet. Click "Receive Unit" above to inspect and tag individual physical units.
               </div>
             ) : (
@@ -618,42 +700,46 @@ export const InwardOperations: React.FC = () => {
                   (itm.receipts || []).map((rec: any) => (
                     <div
                       key={rec.receipt_id}
-                      className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs"
+                      className="p-3.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] space-y-2 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <Link
                           to={`/parts/${encodeURIComponent(rec.part_unit_id)}`}
-                          className="font-mono font-bold text-navy-900 hover:underline text-sm"
+                          className="font-mono font-bold text-[#172033] dark:text-white hover:underline text-sm"
                         >
                           {rec.part_unit_id}
                         </Link>
                         <StatusBadge status={rec.condition === 'OK' ? 'Available' : 'Quarantined'} />
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 font-mono">
-                        <div>Serial: <strong className="text-slate-900">{rec.serial_number}</strong></div>
-                        <div>Lot: <strong className="text-slate-900">{rec.lot_number}</strong></div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px] text-[#64748B] dark:text-slate-300 font-mono">
+                        <div>Serial: <strong className="text-[#172033] dark:text-white">{rec.serial_number}</strong></div>
+                        <div>Lot: <strong className="text-[#172033] dark:text-white">{rec.lot_number}</strong></div>
                       </div>
 
-                      <div className="text-[11px] text-slate-600">
-                        Inspection: <strong className="text-slate-900">{rec.inspection_status}</strong>
+                      <div className="text-[11px] text-[#64748B] dark:text-slate-300">
+                        Inspection: <strong className="text-[#172033] dark:text-white">{rec.inspection_status}</strong>
                         {rec.inspection_notes && (
-                          <span className="block text-slate-500 mt-0.5">{rec.inspection_notes}</span>
+                          <span className="block text-[#64748B] dark:text-slate-400 mt-0.5">{rec.inspection_notes}</span>
                         )}
                       </div>
 
-                      <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => handlePrintLabel(rec.part_unit_id)}
-                          className="text-navy-700 hover:text-navy-900 font-semibold inline-flex items-center gap-1"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>Label 50×30mm</span>
-                        </button>
+                      <div className="pt-2 border-t border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-between text-[11px]">
+                        {canWrite ? (
+                          <button
+                            type="button"
+                            onClick={() => handlePrintLabel(rec.part_unit_id)}
+                            className="text-[#2563EB] dark:text-blue-400 hover:text-[#172033] dark:text-white font-semibold inline-flex items-center gap-1"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Label 50×30mm</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">Read-Only</span>
+                        )}
                         <Link
                           to={`/parts/${encodeURIComponent(rec.part_unit_id)}`}
-                          className="text-navy-700 hover:underline font-medium inline-flex items-center gap-0.5"
+                          className="text-[#2563EB] dark:text-blue-400 hover:underline font-medium inline-flex items-center gap-0.5"
                         >
                           <span>Passport</span>
                           <ChevronRight className="w-3.5 h-3.5" />
@@ -667,60 +753,74 @@ export const InwardOperations: React.FC = () => {
           </div>
 
           {/* Challan Documents & Photos */}
-          <div className="space-y-3 pt-4 border-t border-slate-200">
+          <div className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#24344D]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-                <Paperclip className="w-4 h-4 text-slate-600" />
+              <h4 className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+                <Paperclip className="w-4 h-4 text-[#64748B] dark:text-slate-300" />
                 <span>Challan Documents & Inspection Photos ({dcAttachments.length})</span>
               </h4>
-              <div className="flex items-center gap-2">
-                <select
-                  value={docType}
-                  onChange={(e) => setDocType(e.target.value)}
-                  className="input py-1 text-xs w-36"
-                >
-                  <option value="challan">Signed Challan</option>
-                  <option value="photo">Part Photo</option>
-                  <option value="qc_report">QC Report</option>
-                  <option value="invoice">Invoice / E-Way</option>
-                </select>
-                <label className="btn-secondary cursor-pointer inline-flex items-center gap-1.5 text-xs py-1.5 px-3">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingDoc ? 'Uploading...' : 'Attach File'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,.pdf,.doc,.docx"
-                    className="hidden"
-                    disabled={uploadingDoc}
-                    onChange={handleUploadDCAttachment}
-                  />
-                </label>
-              </div>
+              {canWrite && (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={docType}
+                    onChange={(e) => setDocType(e.target.value)}
+                    className="input py-1 text-xs w-36"
+                  >
+                    <option value="challan">Signed Challan</option>
+                    <option value="photo">Part Photo</option>
+                    <option value="qc_report">QC Report</option>
+                    <option value="invoice">Invoice / E-Way</option>
+                  </select>
+                  <label className="btn-secondary cursor-pointer inline-flex items-center gap-1.5 text-xs py-1.5 px-3">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingDoc ? 'Uploading...' : 'Attach File'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf,.doc,.docx"
+                      className="hidden"
+                      disabled={uploadingDoc}
+                      onChange={handleUploadDCAttachment}
+                    />
+                  </label>
+                </div>
+              )}
             </div>
 
             {dcAttachments.length === 0 ? (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#64748B] dark:text-slate-400">
                 No documents attached to this inward DC yet.
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {dcAttachments.map((att) => (
-                  <a
-                    key={att.id}
-                    href={att.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-navy-600 transition text-xs"
-                  >
-                    <FileText className="w-4 h-4 text-navy-700 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium text-slate-900 truncate">{att.file_name || att.name || 'Attachment'}</p>
-                      <p className="text-[11px] text-slate-500 uppercase font-mono">
-                        {att.type} · {String(att.created_at || '').slice(0, 10)}
-                      </p>
-                    </div>
-                  </a>
-                ))}
+                {dcAttachments.map((att) => {
+                  const isImage =
+                    att.type === 'photo' || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(att.file_name || att.url || '');
+                  return (
+                    <a
+                      key={att.id}
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-2.5 p-2 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] hover:border-[#1E3A5F] transition text-xs"
+                    >
+                      {isImage && att.url ? (
+                        <img
+                          src={att.url}
+                          alt={att.file_name || 'Attachment preview'}
+                          className="w-10 h-10 rounded object-cover border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] shrink-0"
+                        />
+                      ) : (
+                        <FileText className="w-4 h-4 text-[#1E3A5F] shrink-0 ml-1" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-[#172033] dark:text-white truncate">{att.file_name || att.name || 'Attachment'}</p>
+                        <p className="text-[11px] text-[#64748B] dark:text-slate-400 uppercase font-mono">
+                          {att.type} · {String(att.created_at || '').slice(0, 10)}
+                        </p>
+                      </div>
+                    </a>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -736,7 +836,7 @@ export const InwardOperations: React.FC = () => {
         size="lg"
       >
         {createError && (
-          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-[#DC2626] dark:text-red-400 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{createError}</span>
           </div>
@@ -745,7 +845,7 @@ export const InwardOperations: React.FC = () => {
         <form onSubmit={handleCreateDC} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 DC Number (Auto if blank)
               </label>
               <input
@@ -758,7 +858,7 @@ export const InwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Supplying Vendor *
               </label>
               <select
@@ -780,7 +880,7 @@ export const InwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Receiving Facility *
               </label>
               {isAdmin ? (
@@ -794,14 +894,14 @@ export const InwardOperations: React.FC = () => {
                   ))}
                 </select>
               ) : (
-                <input type="text" value={assignedFacility} disabled className="input font-mono bg-slate-100" />
+                <input type="text" value={assignedFacility} disabled className="input font-mono bg-slate-100 dark:bg-[#17243A]" />
               )}
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Client Reference (Optional)
               </label>
               <select
@@ -821,7 +921,7 @@ export const InwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Challan Purpose (Header) *
               </label>
               <input
@@ -837,7 +937,7 @@ export const InwardOperations: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Vehicle No</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Vehicle No</label>
               <input
                 type="text"
                 value={newVehicle}
@@ -847,7 +947,7 @@ export const InwardOperations: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Transporter</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Transporter</label>
               <input
                 type="text"
                 value={newTransporter}
@@ -857,7 +957,7 @@ export const InwardOperations: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">E-Way Bill No</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">E-Way Bill No</label>
               <input
                 type="text"
                 value={newEway}
@@ -869,13 +969,13 @@ export const InwardOperations: React.FC = () => {
           </div>
 
           {/* Line Items */}
-          <div className="space-y-2 pt-3 border-t border-slate-200">
+          <div className="space-y-2 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D]">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700 uppercase">Line Items (Parts Expected)</label>
+              <label className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase">Line Items (Parts Expected)</label>
               <button
                 type="button"
                 onClick={addItemRow}
-                className="text-navy-700 hover:text-navy-900 text-xs font-semibold inline-flex items-center gap-1"
+                className="text-[#2563EB] dark:text-blue-400 hover:text-[#172033] dark:text-white text-xs font-semibold inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Item</span>
@@ -884,7 +984,7 @@ export const InwardOperations: React.FC = () => {
 
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
               {newItems.map((itm, idx) => (
-                <div key={idx} className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs">
+                <div key={idx} className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-[#F8FAFC] dark:bg-[#17243A] p-2.5 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] text-xs">
                   <select
                     value={itm.catalog_id}
                     onChange={(e) => {
@@ -946,12 +1046,12 @@ export const InwardOperations: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D]">
             <Button variant="secondary" type="button" onClick={() => setShowCreateModal(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={createSubmitting}>
-              {createSubmitting ? 'Creating Challan...' : 'Create Inward DC'}
+            <Button type="submit" variant="primary" loading={createSubmitting}>
+              Create Inward DC
             </Button>
           </div>
         </form>
@@ -966,24 +1066,24 @@ export const InwardOperations: React.FC = () => {
         size="md"
       >
         {receiptError && (
-          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+          <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-[#DC2626] dark:text-red-400 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{receiptError}</span>
           </div>
         )}
 
         {receiptSuccess && (
-          <div className="p-3 mb-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+          <div className="p-3 mb-4 rounded-lg bg-emerald-50 border border-emerald-200 text-[#16A34A] dark:text-emerald-400 text-xs flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{receiptSuccess}</span>
           </div>
         )}
 
         <form onSubmit={handleRecordReceipt} className="space-y-4">
-          <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between text-xs">
+          <div className="p-3 bg-[#F8FAFC] dark:bg-[#17243A] rounded-lg border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-between text-xs">
             <div>
-              <span className="font-semibold text-slate-900 block">Returned Unit Handling</span>
-              <span className="text-[11px] text-slate-500">Reuses existing permanent UID when returned from vendor/client</span>
+              <span className="font-semibold text-[#172033] dark:text-white block">Returned Unit Handling</span>
+              <span className="text-[11px] text-[#64748B] dark:text-slate-400">Reuses existing permanent UID when returned from vendor/client</span>
             </div>
             <input
               type="checkbox"
@@ -995,7 +1095,7 @@ export const InwardOperations: React.FC = () => {
 
           {isReturnUnit ? (
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 Scan QR Payload or Enter Permanent UID *
               </label>
               <div className="flex gap-2">
@@ -1011,14 +1111,14 @@ export const InwardOperations: React.FC = () => {
                   <QrCode className="w-4 h-4" />
                 </Button>
               </div>
-              <span className="text-[11px] text-slate-500 block mt-1">
+              <span className="text-[11px] text-[#64748B] dark:text-slate-400 block mt-1">
                 Preserves original UID, adds a new inward receipt event, and logs a RETURN movement.
               </span>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Serial Number *</label>
+                <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Serial Number *</label>
                 <input
                   type="text"
                   value={recSerial}
@@ -1030,7 +1130,7 @@ export const InwardOperations: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Heat / Lot Number *</label>
+                <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Heat / Lot Number *</label>
                 <input
                   type="text"
                   value={recLot}
@@ -1045,7 +1145,7 @@ export const InwardOperations: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Physical Condition</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Physical Condition</label>
               <select
                 value={recCondition}
                 onChange={(e) => setRecCondition(e.target.value as any)}
@@ -1059,7 +1159,7 @@ export const InwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Inspection Status</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Inspection Status</label>
               <select
                 value={recInspection}
                 onChange={(e) => setRecInspection(e.target.value as any)}
@@ -1073,7 +1173,7 @@ export const InwardOperations: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Inspection / Receiving Notes</label>
+            <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Inspection / Receiving Notes</label>
             <textarea
               value={recNotes}
               onChange={(e) => setRecNotes(e.target.value)}
@@ -1082,16 +1182,30 @@ export const InwardOperations: React.FC = () => {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D]">
             <Button variant="secondary" type="button" onClick={() => setShowReceiptModal(false)}>
               Close
             </Button>
-            <Button type="submit" variant="primary" disabled={receiptSubmitting}>
-              {receiptSubmitting ? 'Receiving...' : 'Confirm Receipt & Tag UID'}
+            <Button type="submit" variant="primary" loading={receiptSubmitting}>
+              Confirm Receipt &amp; Tag UID
             </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={confirmDefectOpen}
+        onClose={() => setConfirmDefectOpen(false)}
+        onConfirm={async () => {
+          setConfirmDefectOpen(false);
+          await submitReceiptConfirmed();
+        }}
+        title="Confirm Quarantine / Defect Receipt"
+        description={`You are recording this unit as "${recCondition}" / "${recInspection}". Quarantined units cannot be allocated to outward dispatches and will trigger an operational exception alert.`}
+        confirmLabel="Confirm & Quarantine"
+        variant="danger"
+        loading={receiptSubmitting}
+      />
     </div>
   );
 };

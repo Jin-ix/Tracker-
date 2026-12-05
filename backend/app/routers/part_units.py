@@ -1,6 +1,8 @@
 import uuid
 import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query, Response
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from typing import List, Optional, Dict, Any
@@ -14,12 +16,17 @@ from app.schemas import (
     PartUnitCreate, PartUnitOut, PartUnitDispatchRequest,
     PartUnitReturnRequest, PartUnitLifecycleRequest
 )
-from app.rbac import get_current_user, require_admin, require_staff_or_admin, check_location_permission
+from app.rbac import get_current_user, require_admin, require_staff_or_admin, check_location_permission, can_read_record, scope_to_user_locations
 from app.audit import log_audit
 from app.config import settings
 from app.qr_payload import generate_qr_token, build_secure_qr_payload
 from app.pdf_generator import generate_single_label_pdf, generate_qr_image_bytes
 from app.realtime import manager
+from app.security.ids import clean_search, normalize_uid, safe_filename_part
+from app.security.logging import (
+    EVENT_DISPATCH, EVENT_QR_LOOKUP_FAILED, EVENT_RETURN, EVENT_SCAN_RECORDED, log_security_event,
+)
+from app.security.rate_limit import rate_limit
 
 router = APIRouter(prefix="/part-units", tags=["part-units"])
 
@@ -29,13 +36,26 @@ VALID_LIFECYCLE_STATUSES = {
     "Rejected", "Rework", "Damaged", "Returned", "Inspected", "Registered"
 }
 DISPATCH_ELIGIBLE_STATUSES = {"Available", "In Stock", "Received", "Inspected", "Registered"}
+VALID_MOVEMENT_TYPES = {"INWARD", "OUTWARD", "TRANSFER", "STATUS_CHANGE", "INSPECTION", "RETURN", "ADJUSTMENT", "SCRAP"}
 
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{datetime.datetime.utcnow().strftime('%y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
 
 
+# Fixed lock id used to serialise UID allocation across concurrent requests on PostgreSQL.
+_UID_LOCK_ID = 42712026
+
+
 def generate_uid(db: Session) -> str:
+    """Allocate the next sequential UID.
+
+    On PostgreSQL an advisory transaction lock serialises concurrent allocations, so two
+    requests can never compute the same next number. The database unique constraint on
+    ``part_units.uid`` remains the final guarantee on every database engine.
+    """
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": _UID_LOCK_ID})
     current_year = datetime.datetime.utcnow().year
     prefix = f"PRT-{current_year}-"
     latest = (
@@ -55,6 +75,34 @@ def generate_uid(db: Session) -> str:
     while db.query(PartUnit).filter((PartUnit.uid == f"{prefix}{seq:06d}") | (PartUnit.id == f"{prefix}{seq:06d}")).first():
         seq += 1
     return f"{prefix}{seq:06d}"
+
+
+def _get_scoped_unit(db: Session, user: User, identifier: str, allow_token: bool = False, hide: bool = True) -> PartUnit:
+    """Fetch a unit by UID/id (or QR token) and enforce the caller's facility scope.
+
+    For reads (``hide=True``) a unit outside a staff member's assigned facilities is reported
+    as not found, so the answer does not reveal that the record exists. For mutations the
+    caller gets an explicit authorization error instead.
+    """
+    from app.security.ids import is_safe_id
+
+    if not is_safe_id(identifier):
+        raise HTTPException(status_code=422, detail="Invalid part identifier.")
+    filters = [(PartUnit.uid == identifier), (PartUnit.id == identifier)]
+    if allow_token:
+        filters.append(PartUnit.qr_token == identifier)
+    unit = db.query(PartUnit).filter(or_(*filters)).first()
+    if not unit:
+        log_security_event(EVENT_QR_LOOKUP_FAILED, "failure", user=user, detail="unknown part identifier")
+        raise HTTPException(status_code=404, detail=f"No mechanical part unit found for UID: {identifier[:50]}")
+    if not can_read_record(user, unit.current_location_id):
+        if hide:
+            raise HTTPException(status_code=404, detail=f"No mechanical part unit found for UID: {identifier[:50]}")
+        raise HTTPException(
+            status_code=403,
+            detail="You are not authorized to operate on this part unit at another facility.",
+        )
+    return unit
 
 
 def _ensure_default_party(db: Session) -> str:
@@ -114,16 +162,18 @@ def _record_label_print(
 
 @router.get("", response_model=List[Dict[str, Any]])
 def list_part_units(
-    catalog_id: Optional[str] = Query(None),
-    status: Optional[str] = Query(None),
-    location_id: Optional[str] = Query(None),
-    search: Optional[str] = Query(None, description="Search UID, Part Number, Part Name, Serial or Lot"),
-    skip: int = 0,
-    limit: int = 100,
+    catalog_id: Optional[str] = Query(None, max_length=64),
+    status: Optional[str] = Query(None, max_length=30),
+    location_id: Optional[str] = Query(None, max_length=64),
+    search: Optional[str] = Query(None, max_length=100, description="Search UID, Part Number, Part Name, Serial or Lot"),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    query = db.query(PartUnit).outerjoin(PartCatalog, PartUnit.catalog_id == PartCatalog.id)
+    query = scope_to_user_locations(
+        db.query(PartUnit).outerjoin(PartCatalog, PartUnit.catalog_id == PartCatalog.id), user, PartUnit.current_location_id
+    )
     if catalog_id:
         query = query.filter(PartUnit.catalog_id == catalog_id)
     if status:
@@ -131,15 +181,15 @@ def list_part_units(
     if location_id:
         query = query.filter(PartUnit.current_location_id == location_id)
     if search:
-        s = f"%{search.strip()}%"
+        s = f"%{clean_search(search)}%"
         query = query.filter(
             or_(
-                PartUnit.uid.ilike(s),
-                PartUnit.serial_number.ilike(s),
-                PartUnit.lot_number.ilike(s),
-                PartUnit.storage_location.ilike(s),
-                PartCatalog.part_number.ilike(s),
-                PartCatalog.name.ilike(s),
+                PartUnit.uid.ilike(s, escape="\\"),
+                PartUnit.serial_number.ilike(s, escape="\\"),
+                PartUnit.lot_number.ilike(s, escape="\\"),
+                PartUnit.storage_location.ilike(s, escape="\\"),
+                PartCatalog.part_number.ilike(s, escape="\\"),
+                PartCatalog.name.ilike(s, escape="\\"),
             )
         )
 
@@ -172,8 +222,8 @@ def list_part_units(
             "supplier_name": u.supplier.name if u.supplier else None,
             "purpose": u.purpose,
             "received_date": str(u.received_date)[:19] if u.received_date else None,
-            "qr_token": u.qr_token,
-            "qr_payload": u.qr_payload,
+            # The QR token and signed payload are only returned for an individual record
+            # (dossier / registration), never in bulk listings.
             "qr_version": u.qr_version or "PT2",
             "qr_generated_at": str(u.qr_generated_at)[:19] if u.qr_generated_at else None,
             "label_print_count": label_count,
@@ -187,9 +237,11 @@ def list_part_units(
 @router.post("/register", response_model=Dict[str, Any], status_code=status.HTTP_201_CREATED)
 def create_part_unit(
     unit_in: PartUnitCreate,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin),
 ):
+    rate_limit("part-unit-create", 120, 60, key="user")(request, user)
     if not check_location_permission(user, unit_in.current_location_id):
         raise HTTPException(
             status_code=403,
@@ -232,11 +284,17 @@ def create_part_unit(
             detail="Valid catalog_id or part_number + part_name is required to register a part unit.",
         )
 
-    uid = unit_in.uid.strip().upper() if unit_in.uid and unit_in.uid.strip() else generate_uid(db)
+    if unit_in.uid and unit_in.uid.strip():
+        try:
+            uid = normalize_uid(unit_in.uid)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    else:
+        uid = generate_uid(db)
     existing = db.query(PartUnit).filter((PartUnit.uid == uid) | (PartUnit.id == uid)).first()
     if existing:
         raise HTTPException(
-            status_code=400,
+            status_code=409,
             detail=f"UID '{uid}' already exists. Every physical part must have a unique permanent UID.",
         )
 
@@ -294,6 +352,8 @@ def create_part_unit(
         ).first()
         if not in_dc:
             raise HTTPException(status_code=400, detail=f"Inward DC '{unit_in.inward_dc_id}' not found")
+        if not check_location_permission(user, in_dc.receiving_location_id):
+            raise HTTPException(status_code=403, detail="Not authorized to attach units to an Inward DC at another facility.")
     elif unit_in.inward_dc_number or unit_in.supplier_id:
         dc_num = (
             unit_in.inward_dc_number.strip()
@@ -374,16 +434,25 @@ def create_part_unit(
         notes=unit_in.remarks or f"Initial registration of permanent UID {uid} (Qty: {unit.quantity})",
     )
     db.add(movement)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # The unique constraint is the final guard against duplicate UIDs under concurrency.
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"UID '{uid}' already exists. Please retry with another UID.")
     db.refresh(unit)
 
+    # The QR token is deliberately not written to the audit trail.
     log_audit(
         db,
         user.id,
         "REGISTER_UNIT",
         "PartUnit",
         unit.uid,
-        after={"uid": unit.uid, "serial": unit.serial_number, "quantity": unit.quantity, "qr_token": unit.qr_token},
+        after={"uid": unit.uid, "serial": unit.serial_number, "quantity": unit.quantity},
+    )
+    log_security_event(
+        "inward_created", "success", user=user, request=request, resource_type="PartUnit", resource_id=unit.uid
     )
 
     return {
@@ -420,17 +489,19 @@ def create_part_unit(
 @router.get("/{uid}", response_model=Dict[str, Any])
 def get_part_unit_traceability_dossier(
     uid: str,
-    movement_type: Optional[str] = Query(None),
-    search: Optional[str] = Query(None),
+    request: Request,
+    movement_type: Optional[str] = Query(None, max_length=30),
+    search: Optional[str] = Query(None, max_length=100),
     sort: str = Query("desc", pattern="^(asc|desc)$"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Authoritative UID traceability view: retrieves catalog info, current status & custody,
     outstanding dispatches, all inward/outward DCs, attachments, label history, and filtered/sorted movements."""
-    unit = db.query(PartUnit).filter((PartUnit.uid == uid) | (PartUnit.id == uid) | (PartUnit.qr_token == uid)).first()
-    if not unit:
-        raise HTTPException(status_code=404, detail=f"No mechanical part unit found for UID: {uid}")
+    rate_limit("part-dossier", 120, 60, key="ip+user")(request, user)
+    unit = _get_scoped_unit(db, user, uid, allow_token=True)
+    if movement_type and movement_type.upper() not in VALID_MOVEMENT_TYPES:
+        raise HTTPException(status_code=422, detail=f"movement_type must be one of {sorted(VALID_MOVEMENT_TYPES)}")
 
     catalog = unit.catalog
     location = unit.location
@@ -508,15 +579,15 @@ def get_part_unit_traceability_dossier(
     if movement_type:
         m_query = m_query.filter(StockMovement.movement_type == movement_type.upper())
     if search:
-        pat = f"%{search.strip()}%"
+        pat = f"%{clean_search(search)}%"
         m_query = m_query.filter(
             or_(
-                StockMovement.notes.ilike(pat),
-                StockMovement.reference_id.ilike(pat),
-                StockMovement.purpose.ilike(pat),
-                StockMovement.source_location_text.ilike(pat),
-                StockMovement.destination_location_text.ilike(pat),
-                StockMovement.adjustment_reason.ilike(pat),
+                StockMovement.notes.ilike(pat, escape="\\"),
+                StockMovement.reference_id.ilike(pat, escape="\\"),
+                StockMovement.purpose.ilike(pat, escape="\\"),
+                StockMovement.source_location_text.ilike(pat, escape="\\"),
+                StockMovement.destination_location_text.ilike(pat, escape="\\"),
+                StockMovement.adjustment_reason.ilike(pat, escape="\\"),
             )
         )
     m_query = m_query.order_by(
@@ -643,9 +714,7 @@ def get_outstanding_dispatches(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    unit = db.query(PartUnit).filter((PartUnit.uid == uid) | (PartUnit.id == uid)).first()
-    if not unit:
-        raise HTTPException(status_code=404, detail=f"Part unit '{uid}' not found")
+    unit = _get_scoped_unit(db, user, uid)
 
     results = []
     for alc in unit.allocations:
@@ -674,17 +743,53 @@ def get_outstanding_dispatches(
     return results
 
 
+def _claim_dispatch_capacity(db: Session, unit: PartUnit, requested_qty: int) -> bool:
+    """Atomically reserve dispatch capacity for a unit.
+
+    A single conditional UPDATE succeeds only if the quantity already out on open
+    allocations plus ``requested_qty`` still fits within the unit's quantity. Because the
+    check and the write are one statement, two concurrent requests can never both reserve
+    the same capacity, on PostgreSQL and on SQLite alike.
+    """
+    from sqlalchemy import func, select
+
+    open_allocated = (
+        select(
+            func.coalesce(
+                func.sum(
+                    OutwardUnitAllocation.quantity_dispatched - OutwardUnitAllocation.quantity_returned
+                ),
+                0,
+            )
+        )
+        .where(
+            OutwardUnitAllocation.part_unit_id == PartUnit.id,
+            OutwardUnitAllocation.status != "Cancelled",
+        )
+        .correlate(PartUnit.__table__)
+        .scalar_subquery()
+    )
+    claimed = (
+        db.query(PartUnit)
+        .filter(PartUnit.id == unit.id, open_allocated + requested_qty <= PartUnit.quantity)
+        .update({"current_status": "Dispatched"}, synchronize_session=False)
+    )
+    return claimed == 1
+
+
 @router.post("/{uid}/dispatch", response_model=Dict[str, Any], status_code=status.HTTP_201_CREATED)
 async def dispatch_part_unit_by_qr(
     uid: str,
     req: PartUnitDispatchRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin),
 ):
     """QR-driven atomic Outward / Dispatch workflow. Blocks double dispatch."""
+    rate_limit("dispatch", 120, 60, key="user")(request, user)
     unit = (
         db.query(PartUnit)
-        .filter((PartUnit.uid == uid) | (PartUnit.id == uid))
+        .filter(PartUnit.id == _get_scoped_unit(db, user, uid, hide=False).id)
         .with_for_update()
         .first()
     )
@@ -727,6 +832,13 @@ async def dispatch_part_unit_by_qr(
             detail=f"Requested dispatch quantity ({req_qty}) exceeds available quantity ({available_qty}) for '{unit.uid}'.",
         )
 
+    # Atomic reservation: fails when another request has meanwhile taken the remaining quantity.
+    if not _claim_dispatch_capacity(db, unit, req_qty):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Part '{unit.uid}' has no remaining quantity to dispatch. It may have been dispatched by another request.",
+        )
+
     now = datetime.datetime.utcnow()
     catalog = unit.catalog
     from_loc_id = unit.current_location_id
@@ -739,6 +851,8 @@ async def dispatch_part_unit_by_qr(
         ).first()
         if not out_dc:
             raise HTTPException(status_code=404, detail=f"Outward DC '{req.outward_dc_id}' not found")
+        if not check_location_permission(user, out_dc.from_location_id):
+            raise HTTPException(status_code=403, detail="Not authorized to dispatch units on an Outward DC at another facility.")
     else:
         party_id = req.destination_party_id or _ensure_default_party(db)
         party = db.query(BusinessParty).filter(BusinessParty.id == party_id).first()
@@ -865,6 +979,15 @@ async def dispatch_part_unit_by_qr(
     db.add(allocation)
 
     if available_qty - req_qty <= 0:
+        # Single-statement guard: the source receipt can be marked dispatched only once.
+        marked = (
+            db.query(InwardUnitReceipt)
+            .filter(InwardUnitReceipt.id == receipt.id, InwardUnitReceipt.is_dispatched == False)  # noqa: E712
+            .update({"is_dispatched": True}, synchronize_session=False)
+        )
+        if marked != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=f"Receipt '{receipt.id}' has already been dispatched by another request.")
         receipt.is_dispatched = True
 
     before_status = unit.current_status
@@ -916,12 +1039,16 @@ async def dispatch_part_unit_by_qr(
         before={"status": before_status},
         after={"status": unit.current_status, "outward_dc": out_dc.dc_number, "quantity": req_qty},
     )
+    log_security_event(
+        EVENT_DISPATCH, "success", user=user, request=request, resource_type="PartUnit", resource_id=unit.uid,
+        detail=f"quantity={req_qty} dc={out_dc.dc_number}",
+    )
     await manager.broadcast({
         "type": "stock_movement",
         "uid": unit.uid,
         "movement_type": "OUTWARD",
         "status": unit.current_status,
-    })
+    }, location_id=from_loc_id)
 
     return {
         "status": "success",
@@ -940,13 +1067,15 @@ async def dispatch_part_unit_by_qr(
 async def return_part_unit_by_qr(
     uid: str,
     req: PartUnitReturnRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin),
 ):
     """QR-driven atomic Return / Inward Receipt workflow supporting partial returns, multiple returns, and authorized over-return exceptions."""
+    rate_limit("return", 120, 60, key="user")(request, user)
     unit = (
         db.query(PartUnit)
-        .filter((PartUnit.uid == uid) | (PartUnit.id == uid))
+        .filter(PartUnit.id == _get_scoped_unit(db, user, uid, hide=False).id)
         .with_for_update()
         .first()
     )
@@ -1023,10 +1152,14 @@ async def return_part_unit_by_qr(
         ).first()
         if not in_dc:
             raise HTTPException(status_code=404, detail=f"Inward DC '{req.inward_dc_id}' not found")
+        if not check_location_permission(user, in_dc.receiving_location_id):
+            raise HTTPException(status_code=403, detail="Not authorized to record returns on an Inward DC at another facility.")
     else:
         dc_num = req.return_dc_number.strip() if req.return_dc_number and req.return_dc_number.strip() else None
         if dc_num:
             in_dc = db.query(InwardDC).filter(InwardDC.dc_number == dc_num).first()
+            if in_dc and not check_location_permission(user, in_dc.receiving_location_id):
+                raise HTTPException(status_code=403, detail="Not authorized to record returns on an Inward DC at another facility.")
         if not in_dc:
             if not dc_num:
                 dc_num = f"IN/RET/{now.strftime('%y%m%d')}/{uuid.uuid4().hex[:5].upper()}"
@@ -1184,12 +1317,16 @@ async def return_part_unit_by_qr(
             "is_exception": req.is_exception,
         },
     )
+    log_security_event(
+        EVENT_RETURN, "success", user=user, request=request, resource_type="PartUnit", resource_id=unit.uid,
+        detail=f"quantity={req.quantity_received} dc={in_dc.dc_number} exception={req.is_exception}",
+    )
     await manager.broadcast({
         "type": "stock_movement",
         "uid": unit.uid,
         "movement_type": "RETURN",
         "status": unit.current_status,
-    })
+    }, location_id=receiving_loc_id)
 
     remaining_outstanding = max(0, (getattr(alloc, "quantity_dispatched", 1) or 1) - (getattr(alloc, "quantity_returned", 0) or 0)) if alloc else 0
     return {
@@ -1213,13 +1350,15 @@ async def return_part_unit_by_qr(
 async def update_part_unit_lifecycle(
     uid: str,
     req: PartUnitLifecycleRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin),
 ):
     """Handles inspections, location transfers, status transitions, and traceable stock adjustments without overwriting history."""
+    rate_limit("lifecycle", 240, 60, key="user")(request, user)
     unit = (
         db.query(PartUnit)
-        .filter((PartUnit.uid == uid) | (PartUnit.id == uid))
+        .filter(PartUnit.id == _get_scoped_unit(db, user, uid, hide=False).id)
         .with_for_update()
         .first()
     )
@@ -1316,12 +1455,16 @@ async def update_part_unit_lifecycle(
         before={"status": before_status, "location": from_loc_id},
         after={"status": unit.current_status, "location": unit.current_location_id, "quantity": unit.quantity},
     )
+    log_security_event(
+        EVENT_SCAN_RECORDED, "success", user=user, request=request, resource_type="PartUnit", resource_id=unit.uid,
+        detail=f"lifecycle action={action}",
+    )
     await manager.broadcast({
         "type": "stock_movement",
         "uid": unit.uid,
         "movement_type": movement_type,
         "status": unit.current_status,
-    })
+    }, location_id=unit.current_location_id)
 
     return {
         "status": "success",
@@ -1339,13 +1482,13 @@ async def update_part_unit_lifecycle(
 @router.get("/{uid}/qr.png")
 def get_part_unit_qr_png(
     uid: str,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Returns crisp QR image preview (does not record a thermal label print event)."""
-    unit = db.query(PartUnit).filter((PartUnit.uid == uid) | (PartUnit.id == uid)).first()
-    if not unit:
-        raise HTTPException(status_code=404, detail="Part unit not found")
+    rate_limit("qr-image", 120, 60, key="user")(request, user)
+    unit = _get_scoped_unit(db, user, uid)
     buf = generate_qr_image_bytes(unit.qr_payload or unit.uid)
     return Response(content=buf.getvalue(), media_type="image/png")
 
@@ -1356,9 +1499,7 @@ def get_label_print_history(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    unit = db.query(PartUnit).filter((PartUnit.uid == uid) | (PartUnit.id == uid)).first()
-    if not unit:
-        raise HTTPException(status_code=404, detail="Part unit not found")
+    unit = _get_scoped_unit(db, user, uid)
     return [
         {
             "id": lh.id,
@@ -1378,16 +1519,17 @@ def get_label_print_history(
 @router.get("/{uid}/label.pdf")
 def get_part_unit_label_pdf(
     uid: str,
-    width_mm: float = Query(50.0),
-    height_mm: float = Query(30.0),
-    code_type: str = Query("QR"),
-    reason: Optional[str] = Query(None),
+    request: Request,
+    width_mm: float = Query(50.0, ge=20, le=150),
+    height_mm: float = Query(30.0, ge=10, le=100),
+    code_type: str = Query("QR", pattern=r"^(?i:qr|datamatrix)$"),
+    reason: Optional[str] = Query(None, max_length=200),
     db: Session = Depends(get_db),
     user: User = Depends(require_staff_or_admin),
 ):
-    unit = db.query(PartUnit).filter((PartUnit.uid == uid) | (PartUnit.id == uid)).first()
-    if not unit:
-        raise HTTPException(status_code=404, detail="Part unit not found")
+    # PDF rendering is comparatively expensive: bound how often one account can request it.
+    rate_limit("label-pdf", 60, 60, key="user")(request, user)
+    unit = _get_scoped_unit(db, user, uid)
 
     # Ensure opaque signed PT2 payload exists
     if not unit.qr_token:
@@ -1430,5 +1572,5 @@ def get_part_unit_label_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=label_{unit.uid}.pdf"},
+        headers={"Content-Disposition": f"attachment; filename=label_{safe_filename_part(unit.uid)}.pdf"},
     )

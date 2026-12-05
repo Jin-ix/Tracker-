@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest, trackerApi } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -15,6 +15,7 @@ import {
   Package,
   Printer,
   ArrowDownLeft,
+  CheckCircle2,
   Image as ImageIcon,
   FileText,
   Sliders,
@@ -34,8 +35,9 @@ export const PartInfoPage: React.FC = () => {
   const { user, selectedLocation } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const isReadOnly = user?.role === 'viewer';
+  const isReadOnly = !user || user.role === 'viewer' || searchParams.get('mode') === 'view';
 
   const [partData, setPartData] = useState<any>(null);
   const [qrPreviewUrl, setQrPreviewUrl] = useState<string | null>(null);
@@ -234,7 +236,6 @@ export const PartInfoPage: React.FC = () => {
         outward_dc_id: dispOutwardDcId || undefined,
         create_new_dc: !dispOutwardDcId,
         destination_party_id: dispVendorId || undefined,
-        destination_location_id: dispDestLocId || undefined,
         dispatch_date: dispDate ? new Date(dispDate).toISOString() : undefined,
         purpose: dispPurpose.trim() || undefined,
         quantity: dispQty,
@@ -322,7 +323,7 @@ export const PartInfoPage: React.FC = () => {
     return (
       <div className="card p-16 text-center">
         <Spinner size="lg" className="mx-auto mb-3" />
-        <p className="text-xs text-slate-500 font-medium">Loading Digital Part Passport & audit trail...</p>
+        <p className="text-xs text-[#64748B] dark:text-slate-400 font-medium">Loading Digital Part Passport & audit trail...</p>
       </div>
     );
   }
@@ -330,11 +331,11 @@ export const PartInfoPage: React.FC = () => {
   if (error || !partData) {
     return (
       <div className="card p-12 text-center max-w-lg mx-auto my-8">
-        <div className="w-12 h-12 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center text-red-700 mx-auto mb-3">
+        <div className="w-12 h-12 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center text-[#DC2626] dark:text-red-400 mx-auto mb-3">
           <AlertOctagon className="w-6 h-6" />
         </div>
-        <h2 className="text-base font-bold text-slate-900 mb-1">Part Identity Not Found</h2>
-        <p className="text-xs text-slate-500 mb-5">
+        <h2 className="text-base font-bold text-[#172033] dark:text-white mb-1">Part Identity Not Found</h2>
+        <p className="text-xs text-[#64748B] dark:text-slate-400 mb-5">
           {error || `No registered mechanical unit found for UID: ${targetUid}`}
         </p>
         <Button variant="primary" size="md" onClick={() => navigate(isReadOnly ? '/viewer/parts' : '/scan')}>
@@ -364,7 +365,7 @@ export const PartInfoPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           onClick={() => navigate(backTarget)}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0F172A]"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:text-[#0F172A]"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Registry</span>
@@ -372,7 +373,7 @@ export const PartInfoPage: React.FC = () => {
 
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+            <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] dark:text-emerald-400" />
             <span>{isReadOnly ? 'Read-Only Part Dossier' : 'QR Verified Digital Part Passport'}</span>
           </span>
           {!isReadOnly && (
@@ -388,7 +389,7 @@ export const PartInfoPage: React.FC = () => {
         <div className="bg-[#0F172A] text-white px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs font-bold bg-white/10 border border-white/20 px-2.5 py-0.5 rounded text-sky-300">
+              <span className="font-mono text-xs font-bold bg-white dark:bg-[#111C2E]/10 border border-white/20 px-2.5 py-0.5 rounded text-sky-300">
                 {p.uid}
               </span>
               <span className="text-[11px] font-mono text-slate-300">
@@ -408,44 +409,90 @@ export const PartInfoPage: React.FC = () => {
               <StatusBadge status={p.status} />
             </div>
 
-            <div className="bg-white p-1.5 rounded-lg border border-slate-300 shadow-sm">
+            <div className="bg-white p-1.5 rounded-md border border-slate-300 shadow-sm">
               {qrPreviewUrl ? (
                 <img src={qrPreviewUrl} alt={`QR ${p.uid}`} className="w-16 h-16 object-contain" />
               ) : (
-                <QrCode className="w-16 h-16 text-slate-900" />
+                <QrCode className="w-16 h-16 text-[#172033] dark:text-white" aria-hidden="true" />
               )}
             </div>
           </div>
         </div>
 
+        {/* Distinct Available vs Dispatched Status Strip */}
+        {(() => {
+          const isDisp = ['Dispatched', 'In Transit', 'Allocated'].includes(p.status);
+          const isBad = ['Quarantined', 'Rejected', 'Damaged', 'Lost', 'Retired'].includes(p.status);
+          const isAvail = ['Available', 'In Stock', 'Inspected', 'Received', 'Returned'].includes(p.status);
+          const barCls = isBad
+            ? 'bg-red-50 border-red-200 text-red-900 dark:bg-red-500/15 dark:border-red-400/30 dark:text-red-200'
+            : isDisp
+            ? 'bg-indigo-50 border-indigo-200 text-indigo-950 dark:bg-indigo-500/15 dark:border-indigo-400/30 dark:text-indigo-200'
+            : isAvail
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-950 dark:bg-emerald-500/15 dark:border-emerald-400/30 dark:text-emerald-200'
+            : 'bg-amber-50 border-amber-200 text-amber-950 dark:bg-amber-500/15 dark:border-amber-400/30 dark:text-amber-200';
+          return (
+            <div className={`px-5 py-2 border-b text-xs flex flex-wrap items-center justify-between gap-2 ${barCls}`}>
+              <div className="flex items-center gap-2 font-semibold">
+                {isDisp ? (
+                  <>
+                    <Truck className="w-4 h-4 text-indigo-700 dark:text-indigo-300 shrink-0" aria-hidden="true" />
+                    <span>DISPATCHED / OUTBOUND CUSTODY</span>
+                    <span className="font-normal text-indigo-800 dark:text-indigo-300">
+                      — {p.outstanding_dispatched_quantity || p.quantity || 1} unit(s) currently external / allocated
+                    </span>
+                  </>
+                ) : isBad ? (
+                  <>
+                    <AlertOctagon className="w-4 h-4 text-[#DC2626] dark:text-red-400 shrink-0" aria-hidden="true" />
+                    <span>HOLD / NON-CONFORMING ASSET ({p.status.toUpperCase()})</span>
+                    <span className="font-normal text-red-800 dark:text-red-300">— Blocked from outward allocation</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-[#16A34A] dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                    <span>IN FACILITY STOCK ({p.status.toUpperCase()})</span>
+                    <span className="font-normal text-emerald-800 dark:text-emerald-300">
+                      — {p.available_quantity ?? p.quantity ?? 1} unit(s) available at {p.location_name || p.current_location_id}
+                    </span>
+                  </>
+                )}
+              </div>
+              {isReadOnly && (
+                <span className="text-[11px] font-mono uppercase tracking-wider opacity-80">View-Only Passport</span>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Operational Action Command Strip */}
-        <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600">
+        <div className="px-5 py-3 bg-[#F8FAFC] dark:bg-[#17243A] border-b border-[#E2E8F0] dark:border-[#24344D] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[#64748B] dark:text-slate-300">
             <span>
-              <strong className="text-slate-800">Serial:</strong>{' '}
+              <strong className="text-[#172033] dark:text-slate-100">Serial:</strong>{' '}
               <span className="font-mono">{p.serial_number || p.serial || 'N/A'}</span>
             </span>
             <span>
-              <strong className="text-slate-800">Lot / Heat:</strong>{' '}
+              <strong className="text-[#172033] dark:text-slate-100">Lot / Heat:</strong>{' '}
               <span className="font-mono">{p.lot_number || p.lot || 'N/A'}</span>
             </span>
             <span>
-              <strong className="text-slate-800">Qty:</strong>{' '}
-              <span className="font-mono font-bold text-slate-900 tabular-nums">
+              <strong className="text-[#172033] dark:text-slate-100">Qty:</strong>{' '}
+              <span className="font-mono font-bold text-[#172033] dark:text-white tabular-nums">
                 {p.quantity || 1}
               </span>
               {p.outstanding_dispatches?.length > 0 && (
-                <span className="text-amber-700 font-semibold ml-1">
+                <span className="text-[#D97706] dark:text-amber-400 font-semibold ml-1">
                   ({p.outstanding_dispatched_quantity} out)
                 </span>
               )}
             </span>
             <span>
-              <strong className="text-slate-800">Facility:</strong>{' '}
+              <strong className="text-[#172033] dark:text-slate-100">Facility:</strong>{' '}
               <span className="font-mono font-semibold text-[#0F172A]">{p.location_name || p.current_location_id}</span>
             </span>
             <span>
-              <strong className="text-slate-800">Custodian:</strong> {p.custodian_name || 'System Operator'}
+              <strong className="text-[#172033] dark:text-slate-100">Custodian:</strong> {p.custodian_name || 'System Operator'}
             </span>
           </div>
 
@@ -512,7 +559,7 @@ export const PartInfoPage: React.FC = () => {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-5 flex items-center gap-1 overflow-x-auto bg-white">
+        <div className="px-5 flex items-center gap-1 overflow-x-auto bg-white dark:bg-[#111C2E]">
           {[
             { id: 'overview', label: 'Overview & Custody', icon: Package },
             { id: 'timeline', label: `Movement Timeline (${(p.movement_history || []).length})`, icon: Clock },
@@ -530,7 +577,7 @@ export const PartInfoPage: React.FC = () => {
                 className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                   active
                     ? 'border-[#0F172A] text-[#0F172A]'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                    : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#172033] dark:text-slate-100'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -547,81 +594,81 @@ export const PartInfoPage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {/* Engineering Specs & Ownership */}
             <div className="card p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-100 pb-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-200 border-b border-slate-100 dark:border-[#1E2E47] pb-2">
                 <Package className="w-4 h-4 text-[#0F172A]" />
                 <span>Specifications & Ownership</span>
               </div>
               <dl className="grid grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <dt className="text-[11px] text-slate-400">Material Spec</dt>
-                  <dd className="font-semibold text-slate-800">{p.material || 'Standard Alloy'}</dd>
+                  <dd className="font-semibold text-[#172033] dark:text-slate-100">{p.material || 'Standard Alloy'}</dd>
                 </div>
                 <div>
                   <dt className="text-[11px] text-slate-400">Revision</dt>
-                  <dd className="font-mono font-semibold text-slate-800">Rev {p.revision}</dd>
+                  <dd className="font-mono font-semibold text-[#172033] dark:text-slate-100">Rev {p.revision}</dd>
                 </div>
                 <div>
                   <dt className="text-[11px] text-slate-400">Client / Owner</dt>
-                  <dd className="font-semibold text-slate-800">{p.client_name || 'Internal Owned'}</dd>
+                  <dd className="font-semibold text-[#172033] dark:text-slate-100">{p.client_name || 'Internal Owned'}</dd>
                 </div>
                 <div>
                   <dt className="text-[11px] text-slate-400">Vendor / Supplier</dt>
-                  <dd className="font-semibold text-slate-800">{p.supplier_name || 'In-House Production'}</dd>
+                  <dd className="font-semibold text-[#172033] dark:text-slate-100">{p.supplier_name || 'In-House Production'}</dd>
                 </div>
                 <div className="col-span-2">
                   <dt className="text-[11px] text-slate-400">Operational Purpose</dt>
-                  <dd className="font-medium text-slate-800">{p.purpose || 'Standard Inventory & Traceability'}</dd>
+                  <dd className="font-medium text-[#172033] dark:text-slate-100">{p.purpose || 'Standard Inventory & Traceability'}</dd>
                 </div>
               </dl>
             </div>
 
             {/* Facility, Storage Bin & Accountability */}
             <div className="card p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-100 pb-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-200 border-b border-slate-100 dark:border-[#1E2E47] pb-2">
                 <MapPin className="w-4 h-4 text-[#0F172A]" />
                 <span>Custody & Location Accountability</span>
               </div>
               <div className="space-y-2 text-xs">
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
-                  <span className="text-slate-500">Current Facility</span>
+                <div className="p-2.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-between">
+                  <span className="text-[#64748B] dark:text-slate-400">Current Facility</span>
                   <strong className="font-mono text-[#0F172A]">{p.location_name || p.current_location_id}</strong>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
-                  <span className="text-slate-500">Storage Location / Bin</span>
-                  <strong className="font-mono text-slate-800">{p.storage_location || 'Main Store'}</strong>
+                <div className="p-2.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-between">
+                  <span className="text-[#64748B] dark:text-slate-400">Storage Location / Bin</span>
+                  <strong className="font-mono text-[#172033] dark:text-slate-100">{p.storage_location || 'Main Store'}</strong>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
-                  <span className="text-slate-500">Current Custodian</span>
-                  <strong className="text-slate-800 flex items-center gap-1">
+                <div className="p-2.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-between">
+                  <span className="text-[#64748B] dark:text-slate-400">Current Custodian</span>
+                  <strong className="text-[#172033] dark:text-slate-100 flex items-center gap-1">
                     <UserIcon className="w-3.5 h-3.5 text-slate-400" />
                     {p.custodian_name || 'System Operator'}
                   </strong>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
-                  <span className="text-slate-500">Registered By</span>
-                  <strong className="text-slate-700">{p.registered_by || p.created_by || 'System'}</strong>
+                <div className="p-2.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-between">
+                  <span className="text-[#64748B] dark:text-slate-400">Registered By</span>
+                  <strong className="text-[#172033] dark:text-slate-200">{p.registered_by || p.created_by || 'System'}</strong>
                 </div>
               </div>
             </div>
 
             {/* Cryptographic QR Identity */}
             <div className="card p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-100 pb-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-200 border-b border-slate-100 dark:border-[#1E2E47] pb-2">
                 <QrCode className="w-4 h-4 text-[#0F172A]" />
                 <span>QR Identity Metadata</span>
               </div>
               <div className="space-y-2 text-xs">
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="p-2.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D]">
                   <span className="text-[11px] text-slate-400 block">Opaque QR Token</span>
                   <code className="font-mono text-xs font-bold text-[#0F172A]">{p.qr_token || p.uid}</code>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="p-2.5 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D]">
                   <span className="text-[11px] text-slate-400 block">Signed Payload Reference</span>
-                  <code className="font-mono text-[11px] text-slate-600 break-all">{p.qr_payload || p.uid}</code>
+                  <code className="font-mono text-[11px] text-[#64748B] dark:text-slate-300 break-all">{p.qr_payload || p.uid}</code>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                <div className="flex items-center justify-between text-[11px] text-[#64748B] dark:text-slate-400 pt-1">
                   <span>Generated: {p.qr_generated_at || p.created_at || 'N/A'}</span>
-                  <span>Prints: <strong className="text-slate-800">{(p.label_history || []).length}</strong></span>
+                  <span>Prints: <strong className="text-[#172033] dark:text-slate-100">{(p.label_history || []).length}</strong></span>
                 </div>
               </div>
             </div>
@@ -636,18 +683,18 @@ export const PartInfoPage: React.FC = () => {
                   Outstanding Dispatches Awaiting Return ({p.outstanding_dispatches.length})
                 </span>
               </div>
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-slate-100 dark:divide-[#1E2E47]">
                 {p.outstanding_dispatches.map((alc: any) => (
                   <div key={alc.allocation_id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono font-bold text-[#0F172A]">{alc.dc_number}</span>
                         <StatusBadge status={alc.status} />
-                        <span className="text-slate-500">→ {alc.vendor || 'Partner'}</span>
+                        <span className="text-[#64748B] dark:text-slate-400">→ {alc.vendor || 'Partner'}</span>
                       </div>
-                      <p className="text-[11px] font-mono text-slate-500 mt-1">
+                      <p className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 mt-1">
                         Dispatched: {alc.quantity_dispatched} • Returned: {alc.quantity_returned} •{' '}
-                        <strong className="text-amber-700">Outstanding: {alc.outstanding_quantity}</strong>
+                        <strong className="text-[#D97706] dark:text-amber-400">Outstanding: {alc.outstanding_quantity}</strong>
                       </p>
                     </div>
                     {!isReadOnly && (
@@ -672,7 +719,7 @@ export const PartInfoPage: React.FC = () => {
           {/* Compact Timeline Preview */}
           <div className="card p-4">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
                 Recent Movement Timeline
               </h3>
               <button
@@ -708,8 +755,8 @@ export const PartInfoPage: React.FC = () => {
       {activeTab === 'quality' && (
         <div className="space-y-5">
           <div className="card overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+            <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/70">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
                 Inward Receipts & Quality Inspections ({(p.inward_receipts || []).length})
               </h3>
             </div>
@@ -733,16 +780,16 @@ export const PartInfoPage: React.FC = () => {
                     {p.inward_receipts.map((rec: any) => (
                       <tr key={rec.receipt_id}>
                         <td className="font-mono font-bold text-[#0F172A]">{rec.receipt_id}</td>
-                        <td className="font-mono text-slate-700">{rec.dc_number}</td>
-                        <td className="font-mono text-slate-500">{rec.received_date}</td>
+                        <td className="font-mono text-[#172033] dark:text-slate-200">{rec.dc_number}</td>
+                        <td className="font-mono text-[#64748B] dark:text-slate-400">{rec.received_date}</td>
                         <td className="font-mono font-bold">{rec.quantity_received}</td>
                         <td><StatusBadge status={rec.condition} dot={false} /></td>
                         <td><StatusBadge status={rec.inspection_status} dot={false} /></td>
-                        <td className="text-[11px] text-slate-600">
+                        <td className="text-[11px] text-[#64748B] dark:text-slate-300">
                           {rec.inspector !== 'N/A' && <strong>{rec.inspector}: </strong>}
                           {rec.remarks || rec.inspection_notes || '—'}
                           {rec.is_exception && (
-                            <span className="ml-1 text-red-700 font-semibold">[Exception: {rec.exception_reason}]</span>
+                            <span className="ml-1 text-[#DC2626] dark:text-red-400 font-semibold">[Exception: {rec.exception_reason}]</span>
                           )}
                         </td>
                       </tr>
@@ -754,8 +801,8 @@ export const PartInfoPage: React.FC = () => {
           </div>
 
           <div className="card overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+            <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/70">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
                 Outward Allocations History ({(p.outward_allocations || []).length})
               </h3>
             </div>
@@ -781,7 +828,7 @@ export const PartInfoPage: React.FC = () => {
                         <td className="font-mono">{alc.dc_number}</td>
                         <td>{alc.vendor || alc.destination_location || '—'}</td>
                         <td className="font-mono">{alc.quantity_dispatched} / {alc.quantity_returned}</td>
-                        <td className="font-mono text-slate-500">{alc.source_receipt_id}</td>
+                        <td className="font-mono text-[#64748B] dark:text-slate-400">{alc.source_receipt_id}</td>
                         <td><StatusBadge status={alc.status} /></td>
                       </tr>
                     ))}
@@ -796,12 +843,12 @@ export const PartInfoPage: React.FC = () => {
       {/* TAB 4: Attachments & Documents Vault */}
       {activeTab === 'attachments' && (
         <div className="card p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E8F0] dark:border-[#24344D] pb-3">
             <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
                 Photographs, Certificates, Drawings & Challans
               </h3>
-              <p className="text-[11px] text-slate-500">Multi-file evidence attached to {p.uid}</p>
+              <p className="text-[11px] text-[#64748B] dark:text-slate-400">Multi-file evidence attached to {p.uid}</p>
             </div>
 
             {!isReadOnly && (
@@ -835,20 +882,20 @@ export const PartInfoPage: React.FC = () => {
               {p.attachments.map((att: any) => {
                 const isImage = /\.(png|jpe?g|webp|gif)$/i.test(att.file_name || att.url) || att.type === 'photo';
                 return (
-                  <div key={att.id} className="border border-slate-200 rounded-lg overflow-hidden bg-slate-50 flex flex-col justify-between">
+                  <div key={att.id} className="border border-[#E2E8F0] dark:border-[#24344D] rounded-lg overflow-hidden bg-[#F8FAFC] dark:bg-[#17243A] flex flex-col justify-between">
                     {isImage ? (
                       <a href={att.url} target="_blank" rel="noreferrer" className="block h-36 bg-slate-200 overflow-hidden">
                         <img src={att.url} alt={att.file_name || 'Attachment'} className="w-full h-full object-cover" />
                       </a>
                     ) : (
-                      <div className="h-24 bg-slate-100 flex items-center justify-center text-slate-400">
+                      <div className="h-24 bg-slate-100 dark:bg-[#17243A] flex items-center justify-center text-slate-400">
                         <FileText className="w-8 h-8" />
                       </div>
                     )}
-                    <div className="p-3 bg-white flex items-center justify-between gap-2 text-xs">
+                    <div className="p-3 bg-white dark:bg-[#111C2E] flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
                         <span className="badge badge-slate uppercase text-[9px] mb-1">{att.type}</span>
-                        <div className="font-semibold text-slate-800 truncate">{att.file_name || att.id}</div>
+                        <div className="font-semibold text-[#172033] dark:text-slate-100 truncate">{att.file_name || att.id}</div>
                       </div>
                       <a
                         href={att.url}
@@ -871,8 +918,8 @@ export const PartInfoPage: React.FC = () => {
       {/* TAB 5: Label Print & Reprint Audit History */}
       {activeTab === 'labels' && (
         <div className="card overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+          <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/70 flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
               Industrial QR Label Print & Reprint Audit History
             </h3>
             {!isReadOnly && (
@@ -906,7 +953,7 @@ export const PartInfoPage: React.FC = () => {
                       <td className="font-mono">{lh.code_type} ({lh.format})</td>
                       <td>{lh.reason || '—'}</td>
                       <td>{lh.printed_by}</td>
-                      <td className="font-mono text-slate-500">{lh.printed_at}</td>
+                      <td className="font-mono text-[#64748B] dark:text-slate-400">{lh.printed_at}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -945,29 +992,16 @@ export const PartInfoPage: React.FC = () => {
           </div>
 
           {!dispOutwardDcId && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="label">Destination Vendor / Client *</label>
-                <select required value={dispVendorId} onChange={(e) => setDispVendorId(e.target.value)} className="input">
-                  <option value="">-- Select Destination Vendor / Client --</option>
-                  {parties.map((bp) => (
-                    <option key={bp.id} value={bp.id}>
-                      {bp.name} ({bp.type})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="label">Internal Transfer Facility (Opt)</label>
-                <select value={dispDestLocId} onChange={(e) => setDispDestLocId(e.target.value)} className="input">
-                  <option value="">External Vendor / Client</option>
-                  {locations.filter((l) => l.id !== p.current_location_id).map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.name} ({loc.id})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div>
+              <label className="label">Destination Vendor / Client *</label>
+              <select required value={dispVendorId} onChange={(e) => setDispVendorId(e.target.value)} className="input">
+                <option value="">-- Select Destination Vendor / Client --</option>
+                {parties.map((bp) => (
+                  <option key={bp.id} value={bp.id}>
+                    {bp.name} ({bp.type})
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
@@ -1007,7 +1041,7 @@ export const PartInfoPage: React.FC = () => {
 
           <div>
             <label className="label">Dispatch Photograph (Opt)</label>
-            <input type="file" accept="image/*" onChange={(e) => setDispPhoto(e.target.files?.[0] || null)} className="text-xs text-slate-600" />
+            <input type="file" accept="image/*" onChange={(e) => setDispPhoto(e.target.files?.[0] || null)} className="text-xs text-[#64748B] dark:text-slate-300" />
           </div>
 
           <div>
@@ -1021,7 +1055,7 @@ export const PartInfoPage: React.FC = () => {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-[#1E2E47]">
             <Button variant="secondary" type="button" onClick={() => setShowDispatchModal(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={dispSubmitting}>
               Confirm Outward Dispatch
@@ -1122,7 +1156,7 @@ export const PartInfoPage: React.FC = () => {
                   Quantity ({retQty}) exceeds outstanding dispatch ({outstandingMax}). Authorized exception required.
                 </span>
               </div>
-              <label className="flex items-center gap-2 text-slate-800 cursor-pointer">
+              <label className="flex items-center gap-2 text-[#172033] dark:text-slate-100 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={retIsException}
@@ -1160,7 +1194,7 @@ export const PartInfoPage: React.FC = () => {
 
           <div>
             <label className="label">Inspection Photo (Opt)</label>
-            <input type="file" accept="image/*" onChange={(e) => setRetPhoto(e.target.files?.[0] || null)} className="text-xs text-slate-600" />
+            <input type="file" accept="image/*" onChange={(e) => setRetPhoto(e.target.files?.[0] || null)} className="text-xs text-[#64748B] dark:text-slate-300" />
           </div>
 
           <div>
@@ -1174,7 +1208,7 @@ export const PartInfoPage: React.FC = () => {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-[#1E2E47]">
             <Button variant="secondary" type="button" onClick={() => setShowReturnModal(false)}>Cancel</Button>
             <Button variant="success" type="submit" loading={retSubmitting}>
               Confirm Return Receipt
@@ -1192,7 +1226,7 @@ export const PartInfoPage: React.FC = () => {
         size="md"
       >
         <form onSubmit={handleLifecycleSubmit} className="space-y-3.5">
-          <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-lg text-[11px] font-bold">
+          <div className="grid grid-cols-4 gap-1 bg-slate-100 dark:bg-[#17243A] p-1 rounded-lg text-[11px] font-bold">
             {([
               ['inspect', 'Inspect'],
               ['transfer', 'Move'],
@@ -1204,7 +1238,7 @@ export const PartInfoPage: React.FC = () => {
                 type="button"
                 onClick={() => setLcTab(key)}
                 className={`py-1.5 rounded-md transition ${
-                  lcTab === key ? 'bg-[#0F172A] text-white' : 'text-slate-600 hover:text-slate-900'
+                  lcTab === key ? 'bg-[#0F172A] text-white' : 'text-[#64748B] dark:text-slate-300 hover:text-[#172033] dark:text-white'
                 }`}
               >
                 {label}
@@ -1255,8 +1289,6 @@ export const PartInfoPage: React.FC = () => {
                 <select value={lcNewStatus} onChange={(e) => setLcNewStatus(e.target.value)} className="input">
                   {[
                     'Available',
-                    'Dispatched',
-                    'In Transit',
                     'Received',
                     'Under Inspection',
                     'Under Repair',
@@ -1302,7 +1334,7 @@ export const PartInfoPage: React.FC = () => {
             <textarea rows={2} value={lcNotes} onChange={(e) => setLcNotes(e.target.value)} className="input resize-none" />
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-[#1E2E47]">
             <Button variant="secondary" type="button" onClick={() => setShowLifecycleModal(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={lcSubmitting}>
               Record Event
@@ -1329,7 +1361,7 @@ export const PartInfoPage: React.FC = () => {
               placeholder="e.g. Damaged sticker during heat treatment"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-[#1E2E47]">
             <Button variant="secondary" size="sm" onClick={() => setShowReprintModal(false)}>Cancel</Button>
             <Button variant="primary" size="sm" onClick={() => executePrintLabel(reprintReason)}>
               Confirm Reprint PDF

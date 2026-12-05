@@ -1,3 +1,4 @@
+from tests.fixtures import TEST_PASSWORDS as P
 import uuid
 import pytest
 from fastapi.testclient import TestClient
@@ -19,13 +20,13 @@ def setup_db():
 def _login(username: str, password: str) -> dict:
     res = client.post("/api/auth/login", json={"username": username, "password": password})
     assert res.status_code == 200, f"Login failed for {username}: {res.text}"
-    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+    return {"Authorization": f"Bearer {res.cookies.get("tracker_session")}"}
 
 
 def test_qr_lifecycle_registration_labels_scan_dispatch_returns_and_rbac():
-    admin_hdr = _login("admin", "Admin@123")
-    op1_hdr = _login("operator1", "1234")
-    viewer_hdr = _login("viewer", "Viewer@123")
+    admin_hdr = _login("admin", P["admin"])
+    op1_hdr = _login("operator1", P["operator1"])
+    viewer_hdr = _login("viewer", P["viewer"])
 
     suffix = uuid.uuid4().hex[:6].upper()
     custom_uid = f"PRT-2026-QR{suffix}"
@@ -61,17 +62,23 @@ def test_qr_lifecycle_registration_labels_scan_dispatch_returns_and_rbac():
         assert sensitive not in unit["qr_payload"], f"Sensitive string '{sensitive}' leaked into QR payload!"
 
     # 1b. Upload photograph for the registered PartUnit (must succeed with no FK error)
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), color=(37, 99, 235)).save(buf, format="PNG")
     r_photo = client.post(
         "/api/attachments/upload",
         headers=op1_hdr,
-        files={"file": ("shaft_photo.png", b"\x89PNG\r\n\x1a\nfakeimgbytes", "image/png")},
+        files={"file": ("shaft_photo.png", buf.getvalue(), "image/png")},
         data={"entity_type": "part_unit", "entity_id": custom_uid, "doc_type": "photo"},
     )
     assert r_photo.status_code == 201, f"Photo upload failed: {r_photo.text}"
 
     # 2. Prevent duplicate UID generation
     r_dup = client.post("/api/part-units/register", headers=op1_hdr, json=reg_payload)
-    assert r_dup.status_code == 400
+    # A duplicate permanent UID is a conflict with existing data.
+    assert r_dup.status_code == 409
     assert "already exists" in r_dup.json()["detail"].lower()
 
     # 3. Print initial 50x30mm QR label PDF + reprint with reason -> verify label_print_history

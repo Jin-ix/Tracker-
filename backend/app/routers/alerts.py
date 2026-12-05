@@ -1,5 +1,5 @@
 import datetime
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.database import get_db
@@ -12,7 +12,9 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 @router.get("", response_model=List[AlertOut])
 def list_alerts(
     acknowledged: Optional[bool] = None,
-    severity: Optional[str] = None,
+    severity: Optional[str] = Query(None, max_length=30),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(require_admin_or_viewer)
 ):
@@ -24,7 +26,7 @@ def list_alerts(
     if severity:
         query = query.filter(Alert.severity == severity)
         
-    return query.order_by(Alert.raised_at.desc()).all()
+    return query.order_by(Alert.raised_at.desc()).offset(skip).limit(limit).all()
 
 @router.post("/{alert_id}/acknowledge")
 def acknowledge_alert(

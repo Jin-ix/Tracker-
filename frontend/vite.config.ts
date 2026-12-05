@@ -42,12 +42,37 @@ export default defineConfig({
   server: {
     port: 5173,
     host: '0.0.0.0',
+    // Security headers for the HTML document in development. The production CSP (no inline
+    // scripts) is set by nginx; the dev server must allow Vite's HMR client.
+    headers: {
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'X-Frame-Options': 'DENY',
+      'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=(), payment=(), usb=()',
+      'Content-Security-Policy': [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data:",
+        "connect-src 'self' ws: wss:",
+        "worker-src 'self' blob:",
+        "media-src 'self' blob:",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "object-src 'none'",
+      ].join('; '),
+    },
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8001',
-        changeOrigin: true,
-        ws: true
-      }
-    }
-  }
+        // Keep the original Host so the backend's same-origin check sees the browser's origin,
+        // and forward the client address for rate limiting and the security log.
+        changeOrigin: false,
+        xfwd: true,
+        ws: true,
+      },
+    },
+  },
 })

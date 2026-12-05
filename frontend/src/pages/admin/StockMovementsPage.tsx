@@ -14,7 +14,7 @@ import type { StockMovement } from '../../types';
 export const StockMovementsPage: React.FC = () => {
   const { user, selectedLocation } = useAuth();
   const toast = useToast();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'viewer';
   const defaultLoc = isAdmin
     ? (selectedLocation && selectedLocation !== 'ALL' ? selectedLocation : '')
     : (selectedLocation && selectedLocation !== 'ALL' ? selectedLocation : user?.assigned_locations?.[0] || '');
@@ -24,14 +24,14 @@ export const StockMovementsPage: React.FC = () => {
   const [movementTypeFilter, setMovementTypeFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState(defaultLoc);
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
-  const [locations, setLocations] = useState<string[]>(['PLANT-1', 'PLANT-2', 'WH-CENTRAL', 'CLIENT-SITE']);
+  const [locations, setLocations] = useState<string[]>([]);
 
   useEffect(() => {
     trackerApi.getLocations()
       .then((locs) => {
         if (locs.length > 0) setLocations(locs.map((l) => l.id));
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -90,7 +90,7 @@ export const StockMovementsPage: React.FC = () => {
         return (
           <Link
             to={`/parts/${encodeURIComponent(uid)}`}
-            className="font-mono font-semibold text-navy-900 hover:underline"
+            className="font-mono font-semibold text-[#2563EB] dark:text-blue-400 hover:underline"
           >
             {uid}
           </Link>
@@ -102,10 +102,10 @@ export const StockMovementsPage: React.FC = () => {
       header: 'Custody Transition',
       sortable: true,
       render: (m) => (
-        <div className="flex items-center gap-1.5 font-mono text-xs text-slate-700">
-          <span className="text-slate-500">{m.from_location || '—'}</span>
+        <div className="flex items-center gap-1.5 font-mono text-xs text-[#64748B] dark:text-slate-300">
+          <span>{m.from_location || '—'}</span>
           <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
-          <span className="font-semibold text-slate-900">{m.to_location || '—'}</span>
+          <span className="font-semibold text-[#172033] dark:text-white">{m.to_location || '—'}</span>
         </div>
       )
     },
@@ -117,7 +117,7 @@ export const StockMovementsPage: React.FC = () => {
         <div className="flex items-center gap-1.5 text-xs">
           {m.before_status && (
             <>
-              <span className="text-slate-400">{m.before_status}</span>
+              <span className="text-[#64748B] dark:text-slate-400">{m.before_status}</span>
               <ArrowRight className="w-3 h-3 text-slate-400" />
             </>
           )}
@@ -131,7 +131,7 @@ export const StockMovementsPage: React.FC = () => {
       sortable: true,
       align: 'center',
       render: (m) => (
-        <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
+        <span className="font-mono text-xs font-semibold text-[#172033] dark:text-white tabular-nums">
           {m.quantity ?? 1}
         </span>
       )
@@ -141,7 +141,7 @@ export const StockMovementsPage: React.FC = () => {
       header: 'Purpose',
       sortable: true,
       render: (m) => (
-        <span className="text-xs text-slate-600 truncate max-w-[160px] block" title={m.purpose}>
+        <span className="text-xs text-[#64748B] dark:text-slate-300 truncate max-w-[160px] block" title={m.purpose}>
           {m.purpose || '—'}
         </span>
       )
@@ -151,7 +151,7 @@ export const StockMovementsPage: React.FC = () => {
       header: 'Reference',
       sortable: true,
       render: (m) => m.reference_id ? (
-        <span className="font-mono text-[11px] bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded text-slate-700">
+        <span className="font-mono text-[11px] bg-slate-100 dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] px-1.5 py-0.5 rounded text-[#172033] dark:text-slate-200">
           {m.reference_id}
         </span>
       ) : (
@@ -163,14 +163,14 @@ export const StockMovementsPage: React.FC = () => {
       header: 'Performed By',
       sortable: true,
       render: (m) => (
-        <span className="font-mono text-xs text-slate-700">{m.performed_by}</span>
+        <span className="font-mono text-xs text-[#172033] dark:text-slate-200">{m.performed_by}</span>
       )
     },
     {
       key: 'notes',
       header: 'Audit Notes',
       render: (m) => (
-        <span className="text-xs text-slate-500 max-w-[200px] truncate block" title={m.notes}>
+        <span className="text-xs text-[#64748B] dark:text-slate-400 max-w-[200px] truncate block" title={m.notes}>
           {m.notes || '—'}
         </span>
       )

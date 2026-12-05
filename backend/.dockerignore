@@ -1,0 +1,13 @@
+# Never copy secrets, backups, uploaded files or development material into the image.
+.env
+.env.*
+*.env
+backups/
+storage_data/
+tests/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.db
+*.sqlite3
+.git/

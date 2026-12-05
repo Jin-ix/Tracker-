@@ -7,16 +7,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'backend'))
 from app.config import settings
 from app.database import engine, Base, setup_db_triggers, SessionLocal
 from app.models import (
-    User, UserRole, Location, LocationType, SystemSetting,
-    PartCatalog, PartUnit, BusinessParty, InwardDC, InwardDCItem,
-    InwardUnitReceipt, OutwardDC, OutwardDCItem, OutwardUnitAllocation,
-    StockMovement, Attachment, Part, Shipment, ShipmentItem,
-    ScanEvent, Alert, AuditLog
+    User, UserRole, Location, LocationType, SystemSetting
 )
 from app.auth import hash_password
 from app.routers.settings import DEFAULT_SETTINGS
+from sqlalchemy import text
 
 def init_clean_supabase():
+    """Create schema and bootstrap records. This script NEVER deletes data.
+
+    Earlier versions purged all transactional records when run. That behaviour has been
+    removed on purpose: a setup script must not be able to destroy business records.
+    """
     print(f"Connecting to database: {settings.DATABASE_URL.split('@')[-1]}")
     
     # 1. Create all authoritative tables
@@ -31,54 +33,29 @@ def init_clean_supabase():
     
     db = SessionLocal()
     try:
-        # Clean out any dummy data if any was previously inserted
-        print("\nChecking for and purging any dummy data...")
-        db.query(OutwardUnitAllocation).delete()
-        db.query(OutwardDCItem).delete()
-        db.query(OutwardDC).delete()
-        db.query(InwardUnitReceipt).delete()
-        db.query(InwardDCItem).delete()
-        db.query(InwardDC).delete()
-        db.query(StockMovement).delete()
-        db.query(PartUnit).delete()
-        db.query(PartCatalog).delete()
-        db.query(BusinessParty).delete()
-        db.query(ShipmentItem).delete()
-        db.query(Shipment).delete()
-        db.query(ScanEvent).delete()
-        db.query(Part).delete()
-        db.query(Alert).delete()
-        db.query(AuditLog).delete()
-        db.query(Attachment).delete()
-        db.commit()
-        print("All dummy transactional records purged (zero dummy parts, zero dummy challans, zero dummy stock movements).")
-        
         # 3. Seed ONLY essential system bootstrap:
-        # A. System Admin & Operators for initial login
+        # A. Initial administrator (no fixed password: taken from the environment or generated once)
         if db.query(User).count() == 0:
-            print("Creating initial system administrative users...")
-            admin_user = User(
+            print("Creating the initial administrator account...")
+            from app.seed import INITIAL_PASSWORD_ENV, _initial_admin_password
+
+            password, generated = _initial_admin_password()
+            db.add(User(
                 id="USR-ADMIN-01",
                 name="System Administrator",
                 username="admin",
-                password_hash=hash_password("Admin@123"),
+                password_hash=hash_password(password),
                 role=UserRole.ADMIN.value,
                 assigned_locations=["PLANT-1", "PLANT-2", "WH-CENTRAL", "DEPT-QC"],
-                active=True
-            )
-            staff_user = User(
-                id="USR-STAFF-01",
-                name="Operations Staff",
-                username="operator1",
-                password_hash=hash_password("1234"),
-                role=UserRole.STAFF.value,
-                assigned_locations=["PLANT-1"],
-                active=True
-            )
-            db.add(admin_user)
-            db.add(staff_user)
+                active=True,
+                must_change_password=generated,
+            ))
             db.commit()
-            print("Created Admin ('admin' / 'Admin@123') and Staff ('operator1' / '1234') accounts.")
+            if generated:
+                print(f"Administrator 'admin' created. One-time generated password: {password}")
+                print("It must be changed at first sign-in.")
+            else:
+                print(f"Administrator 'admin' created from {INITIAL_PASSWORD_ENV}.")
         
         # B. Core Locations (Facilities)
         if db.query(Location).count() == 0:
@@ -102,28 +79,16 @@ def init_clean_supabase():
             db.commit()
             print("System settings initialized.")
 
-        print("\n--- SUPABASE DATABASE CLEAN ROW COUNTS ---")
-        counts = {
-            "Users (Admin/Staff)": db.query(User).count(),
-            "Locations (Facilities)": db.query(Location).count(),
-            "System Settings": db.query(SystemSetting).count(),
-            "Business Parties (Clients/Vendors)": db.query(BusinessParty).count(),
-            "Part Catalog (Master Part Types)": db.query(PartCatalog).count(),
-            "Part Units (Physical Units)": db.query(PartUnit).count(),
-            "Inward DCs (Inbound Challans)": db.query(InwardDC).count(),
-            "Inward DC Items": db.query(InwardDCItem).count(),
-            "Inward Unit Receipts": db.query(InwardUnitReceipt).count(),
-            "Outward DCs (Outbound Challans)": db.query(OutwardDC).count(),
-            "Outward DC Items": db.query(OutwardDCItem).count(),
-            "Outward Unit Allocations": db.query(OutwardUnitAllocation).count(),
-            "Stock Movements (Audit Ledger)": db.query(StockMovement).count(),
-            "Attachments (Documents Vault)": db.query(Attachment).count(),
-            "Scan Events (Operational Scans)": db.query(ScanEvent).count(),
-            "Alerts": db.query(Alert).count()
-        }
-        for k, v in counts.items():
-            print(f"  {k}: {v}")
-        print("\nSUCCESS: All dummy data removed! Database is clean and connected to Supabase PostgreSQL.")
+        print("\n--- DATABASE ROW COUNTS ---")
+        from sqlalchemy import inspect
+
+        inspector = inspect(engine)
+        for table_name in sorted(inspector.get_table_names()):
+            if table_name == "alembic_version":
+                continue
+            count = db.execute(text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar()
+            print(f"  {table_name}: {count}")
+        print("\nSUCCESS: Schema verified. No records were deleted by this script.")
         
     finally:
         db.close()

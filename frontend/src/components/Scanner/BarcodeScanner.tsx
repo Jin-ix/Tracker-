@@ -224,14 +224,14 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
       )}
 
       {/* Camera Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg p-2">
         <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-          <Camera className="w-3.5 h-3.5 text-slate-500 shrink-0 ml-1" />
+          <Camera className="w-3.5 h-3.5 text-[#64748B] dark:text-slate-400 shrink-0 ml-1" />
           {cameras.length > 0 ? (
             <select
               value={selectedCameraId}
               onChange={(e) => handleCameraSelect(e.target.value)}
-              className="bg-white border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-800 flex-1"
+              className="bg-white dark:bg-[#0B1220] border border-[#E2E8F0] dark:border-[#24344D] rounded-md px-2 py-1 text-xs text-[#172033] dark:text-slate-100 flex-1"
             >
               <option value="">Auto ({facingMode === 'environment' ? 'Rear Camera' : 'Front Camera'})</option>
               {cameras.map((cam) => (
@@ -356,7 +356,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
       </div>
 
       {showManual && (
-        <form onSubmit={handleManualSubmit} className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+        <form onSubmit={handleManualSubmit} className="p-3 bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg">
           <label className="label">Manual Part UID or Signed QR Code Lookup</label>
           <div className="flex gap-2">
             <div className="relative flex-1">

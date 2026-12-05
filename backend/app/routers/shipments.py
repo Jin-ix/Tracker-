@@ -1,6 +1,6 @@
 import uuid
 import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, Response
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.database import get_db
@@ -8,10 +8,12 @@ from app.models import (
     Shipment, ShipmentItem, ShipmentStatus, Part, PartStatus, Location, User
 )
 from app.schemas import ShipmentCreate, ShipmentOut
-from app.rbac import get_current_user, require_admin, require_admin_or_viewer
+from app.rbac import can_read_record, get_current_user, require_admin, require_admin_or_viewer
 from app.pdf_generator import generate_delivery_challan_pdf
 from app.storage import storage
 from app.audit import log_audit
+from app.security.ids import safe_filename_part
+from app.security.rate_limit import rate_limit
 
 router = APIRouter(prefix="/shipments", tags=["shipments"])
 
@@ -43,9 +45,11 @@ def generate_challan_number(db: Session) -> str:
 
 @router.get("", response_model=List[ShipmentOut])
 def list_shipments(
-    status: Optional[str] = None,
-    from_loc: Optional[str] = None,
-    to_loc: Optional[str] = None,
+    status: Optional[str] = Query(None, max_length=30),
+    from_loc: Optional[str] = Query(None, max_length=64),
+    to_loc: Optional[str] = Query(None, max_length=64),
+    skip: int = Query(0, ge=0, le=1000000),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     user: User = Depends(require_admin_or_viewer)
 ):
@@ -56,7 +60,7 @@ def list_shipments(
         query = query.filter(Shipment.from_location == from_loc)
     if to_loc:
         query = query.filter(Shipment.to_location == to_loc)
-    return query.order_by(Shipment.created_at.desc()).all()
+    return query.order_by(Shipment.created_at.desc()).offset(skip).limit(limit).all()
 
 @router.post("", response_model=ShipmentOut)
 def create_shipment(
@@ -149,7 +153,7 @@ def create_shipment(
 @router.get("/{shipment_id}")
 def get_shipment(shipment_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     shp = db.query(Shipment).filter(Shipment.id == shipment_id).first()
-    if not shp:
+    if not shp or not can_read_record(user, shp.from_location, shp.to_location):
         raise HTTPException(status_code=404, detail="Shipment not found")
 
     items_list = []
@@ -231,9 +235,10 @@ def get_shipment(shipment_id: str, db: Session = Depends(get_db), user: User = D
     }
 
 @router.get("/{shipment_id}/challan.pdf")
-def get_challan_pdf(shipment_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def get_challan_pdf(shipment_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rate_limit("shipment-challan-pdf", 60, 60, key="user")(request, user)
     shp = db.query(Shipment).filter(Shipment.id == shipment_id).first()
-    if not shp:
+    if not shp or not can_read_record(user, shp.from_location, shp.to_location):
         raise HTTPException(status_code=404, detail="Shipment not found")
     
     # Read saved PDF or generate on the fly
@@ -270,5 +275,5 @@ def get_challan_pdf(shipment_id: str, db: Session = Depends(get_db), user: User 
         to_loc_data={"id": to_loc.id if to_loc else "", "name": to_loc.name if to_loc else "", "address": to_loc.address if to_loc else "", "contact": to_loc.contact if to_loc else ""}
     )
     return Response(content=pdf_bytes, media_type="application/pdf", headers={
-        "Content-Disposition": f"inline; filename={shp.challan_number.replace('/', '_')}.pdf"
+        "Content-Disposition": f"inline; filename={safe_filename_part(shp.challan_number.replace('/', '_'))}.pdf"
     })

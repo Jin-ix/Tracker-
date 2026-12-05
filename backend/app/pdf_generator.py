@@ -175,10 +175,10 @@ def generate_delivery_challan_pdf(
 
     if not company_details:
         company_details = {
-            "name": "PRECISION MECHANICAL ENGINEERING PVT LTD",
-            "address": "Plot 42, Industrial Area Phase II, Auto Cluster, Pune 411018",
-            "gst": "27AABCP1234F1Z5",
-            "contact": "+91 20 2748 1100 | dispatch@precisionmech.internal"
+            "name": "Mechanical Parts Tracking System",
+            "address": "",
+            "gst": "",
+            "contact": ""
         }
 
     # Header
@@ -199,8 +199,15 @@ def generate_delivery_challan_pdf(
         textColor=colors.dimgrey
     )
     
-    story.append(Paragraph(company_details["name"], title_style))
-    story.append(Paragraph(f"{company_details['address']}<br/>GSTIN: {company_details['gst']} | Contact: {company_details['contact']}", sub_style))
+    comp_name = company_details.get("name") or "Mechanical Parts Tracking System"
+    comp_gst = company_details.get("gst") or company_details.get("gstin") or ""
+    comp_addr = company_details.get("address") or ""
+    comp_contact = company_details.get("contact") or ""
+    sub_parts = [p for p in [comp_addr, f"GSTIN: {comp_gst}" if comp_gst else "", f"Contact: {comp_contact}" if comp_contact else ""] if p]
+
+    story.append(Paragraph(comp_name, title_style))
+    if sub_parts:
+        story.append(Paragraph("<br/>".join(sub_parts), sub_style))
     story.append(Spacer(1, 5*mm))
 
     # Title Banner

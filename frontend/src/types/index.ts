@@ -1,11 +1,48 @@
 export interface User {
   id: string;
   name: string;
+  full_name?: string;
   username: string;
+  email?: string;
+  phone?: string;
+  employee_id?: string;
+  company_name?: string;
+  department?: string;
+  designation?: string;
+  company_responsibility?: string;
+  work_location?: string;
   role: 'admin' | 'staff' | 'operator' | 'viewer';
+  account_status?: 'active' | 'suspended';
   assigned_locations: string[];
   active: boolean;
   last_login?: string;
+  created_at?: string;
+  updated_at?: string;
+  /** Set when the account must choose a new password before doing anything else. */
+  must_change_password?: boolean;
+}
+
+export interface UserDirectoryStats {
+  total_users: number;
+  admins_used: number;
+  admin_limit: number;
+  operators: number;
+  viewers: number;
+  active: number;
+  suspended: number;
+}
+
+export interface UserActivityLogItem {
+  id: number;
+  user_id?: string | null;
+  user_name?: string | null;
+  username?: string | null;
+  action: string;
+  module: string;
+  record_id?: string | null;
+  detail?: string | null;
+  ip_address?: string | null;
+  created_at: string;
 }
 
 export interface Location {

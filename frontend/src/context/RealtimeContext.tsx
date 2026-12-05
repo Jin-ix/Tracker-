@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { ScanEvent, Alert } from '../types';
+import { useAuth } from './AuthContext';
 
 interface RealtimeContextType {
   latestScan: ScanEvent | null;
@@ -19,24 +20,47 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [latestScan, setLatestScan] = useState<ScanEvent | null>(null);
   const [activeAlerts, setActiveAlerts] = useState<Alert[]>([]);
   const [connected, setConnected] = useState<boolean>(false);
+  // The socket is authenticated with the session cookie, so it only opens for a signed-in
+  // user and closes again on sign-out (instead of retrying forever on public pages).
+  const signedIn = Boolean(useAuth().user);
 
   useEffect(() => {
+    if (!signedIn) {
+      setConnected(false);
+      return;
+    }
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.host;
-    // In dev vite proxies /api, so connect to current host ws
     const wsUrl = `${protocol}//${host}/api/ws`;
 
-    let ws: WebSocket;
-    let timer: any;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+    let retryDelayMs = 3000;
 
     function connect() {
-      ws = new WebSocket(wsUrl);
+      if (disposed) return;
 
-      ws.onopen = () => {
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+
+      const socket = ws;
+
+      socket.onopen = () => {
+        if (disposed) {
+          socket.close();
+          return;
+        }
+        retryDelayMs = 3000;
         setConnected(true);
       };
 
-      ws.onmessage = (event) => {
+      socket.onmessage = (event) => {
+        if (disposed) return;
         try {
           const data = JSON.parse(event.data);
           if (data.type === 'scan_event') {
@@ -46,28 +70,42 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
           }
         } catch (e) {
-          console.error("WS Parse error", e);
+          // Malformed frames are ignored; the server is the only sender on this socket.
         }
       };
 
-      ws.onclose = () => {
+      socket.onclose = (ev) => {
         setConnected(false);
-        // Reconnect after 3s
-        timer = setTimeout(connect, 3000);
+        // 4401/4403 mean the session is no longer valid: stop retrying until sign-in.
+        if (!disposed && ev.code !== 4401 && ev.code !== 4403) {
+          scheduleReconnect();
+        }
       };
 
-      ws.onerror = () => {
-        ws.close();
+      socket.onerror = () => {
+        // Avoid calling ws.close() while CONNECTING; onclose handles reconnect cleanly.
       };
     }
 
-    connect();
+    function scheduleReconnect() {
+      if (disposed) return;
+      reconnectTimer = setTimeout(connect, retryDelayMs);
+      retryDelayMs = Math.min(30000, Math.round(retryDelayMs * 1.5));
+    }
+
+    // Small initial defer avoids React 18 StrictMode double-mount aborting an in-flight WebSocket handshake
+    const startTimer = setTimeout(connect, 50);
 
     return () => {
-      clearTimeout(timer);
-      if (ws) ws.close();
+      disposed = true;
+      clearTimeout(startTimer);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.close();
+      }
+      setConnected(false);
     };
-  }, []);
+  }, [signedIn]);
 
   const clearAlert = (alertId: string) => {
     setActiveAlerts((prev) => prev.filter((a) => a.id !== alertId));
