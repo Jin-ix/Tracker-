@@ -5,6 +5,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { PartUnit, Location } from '../../types';
 import { PartRegisterModal } from '../../components/parts/PartRegisterModal';
+import { BulkSelectionToolbar } from '../../components/parts/BulkSelectionToolbar';
+import { BulkQrPrintModal } from '../../components/parts/BulkQrPrintModal';
+import { toggleSelectionKey } from '../../utils/qrSelection';
 import {
   QrCode,
   Eye,
@@ -37,6 +40,8 @@ export const Parts: React.FC = () => {
   );
 
   const [showUnitRegisterModal, setShowUnitRegisterModal] = useState(false);
+  const [selectedUids, setSelectedUids] = useState<string[]>([]);
+  const [showBulkModal, setShowBulkModal] = useState(false);
 
   const loadUnits = useCallback(async () => {
     try {
@@ -231,6 +236,13 @@ export const Parts: React.FC = () => {
         }
       />
 
+      <BulkSelectionToolbar
+        selectedCount={selectedUids.length}
+        canPrint={canWrite}
+        onPrint={() => setShowBulkModal(true)}
+        onClear={() => setSelectedUids([])}
+      />
+
       <DataTable
         data={units}
         columns={columns}
@@ -244,6 +256,9 @@ export const Parts: React.FC = () => {
         searchPlaceholder="Search by Part UID, Part Number, Name, Serial, Lot or Bin..."
         exportFilename="parts_uid_register"
         onRowClick={(u) => navigate(`/parts/${encodeURIComponent(u.uid)}`)}
+        selectable={canWrite}
+        selectedKeys={selectedUids}
+        onSelectionChange={setSelectedUids}
         toolbarFilters={
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -289,11 +304,20 @@ export const Parts: React.FC = () => {
       />
 
       {canWrite && (
-        <PartRegisterModal
-          open={showUnitRegisterModal}
-          onClose={() => setShowUnitRegisterModal(false)}
-          onRegistered={() => loadUnits()}
-        />
+        <>
+          <PartRegisterModal
+            open={showUnitRegisterModal}
+            onClose={() => setShowUnitRegisterModal(false)}
+            onRegistered={() => loadUnits()}
+          />
+          <BulkQrPrintModal
+            open={showBulkModal}
+            onClose={() => setShowBulkModal(false)}
+            selectedUids={selectedUids}
+            onRemoveUid={(uid) => setSelectedUids((prev) => toggleSelectionKey(prev, uid, false))}
+            onPrinted={() => loadUnits()}
+          />
+        </>
       )}
     </div>
   );

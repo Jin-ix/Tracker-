@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   ArrowUpDown,
@@ -8,8 +8,17 @@ import {
   Download,
   ChevronLeft,
   ChevronRight,
-  Inbox
+  Inbox,
+  CheckSquare,
+  X
 } from 'lucide-react';
+import {
+  computeSelectionMetrics,
+  dedupeSelectionKeys,
+  mergeSelectionKeys,
+  removeSelectionKeys,
+  toggleSelectionKey,
+} from '../../utils/qrSelection';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -46,6 +55,11 @@ interface DataTableProps<T> {
   renderMobileCard?: (row: T, index: number) => React.ReactNode;
   title?: string;
   subtitle?: string;
+  selectable?: boolean;
+  selectedKeys?: string[];
+  onSelectionChange?: (keys: string[]) => void;
+  isRowSelectable?: (row: T) => boolean;
+  selectionLabel?: string;
 }
 
 export function DataTable<T>({
@@ -71,6 +85,11 @@ export function DataTable<T>({
   renderMobileCard,
   title,
   subtitle,
+  selectable = false,
+  selectedKeys = [],
+  onSelectionChange,
+  isRowSelectable,
+  selectionLabel = 'QR Codes',
 }: DataTableProps<T>) {
   const [internalSearch, setInternalSearch] = useState('');
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -142,6 +161,76 @@ export function DataTable<T>({
   const pagedData = sortedData.slice(startIdx, startIdx + pageSize);
 
   const activeColumns = columns.filter((c) => visibleCols[c.key] !== false);
+
+  const normalizedSelectedKeys = useMemo(
+    () => (selectable ? dedupeSelectionKeys(selectedKeys) : []),
+    [selectable, selectedKeys],
+  );
+  const selectedKeySet = useMemo(() => new Set(normalizedSelectedKeys), [normalizedSelectedKeys]);
+
+  const rowEligible = (row: T) => (isRowSelectable ? isRowSelectable(row) : true);
+
+  const pageEligibleKeys = useMemo(() => {
+    if (!selectable) return [];
+    const keys: string[] = [];
+    pagedData.forEach((row, idx) => {
+      if (rowEligible(row)) {
+        keys.push(String(rowKey(row, startIdx + idx)));
+      }
+    });
+    return dedupeSelectionKeys(keys);
+  }, [selectable, pagedData, startIdx, rowKey, isRowSelectable]);
+
+  const allResultEligibleKeys = useMemo(() => {
+    if (!selectable) return [];
+    const keys: string[] = [];
+    sortedData.forEach((row, idx) => {
+      if (rowEligible(row)) {
+        keys.push(String(rowKey(row, idx)));
+      }
+    });
+    return dedupeSelectionKeys(keys);
+  }, [selectable, sortedData, rowKey, isRowSelectable]);
+
+  const pageMetrics = useMemo(
+    () => computeSelectionMetrics(pageEligibleKeys, normalizedSelectedKeys),
+    [pageEligibleKeys, normalizedSelectedKeys],
+  );
+  const allResultsMetrics = useMemo(
+    () => computeSelectionMetrics(allResultEligibleKeys, normalizedSelectedKeys),
+    [allResultEligibleKeys, normalizedSelectedKeys],
+  );
+
+  const masterCheckboxRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (masterCheckboxRef.current) {
+      masterCheckboxRef.current.indeterminate = pageMetrics.someSelectedOnScope;
+    }
+  }, [pageMetrics.someSelectedOnScope]);
+
+  const handleToggleRowKey = (key: string, checked: boolean) => {
+    if (!onSelectionChange) return;
+    onSelectionChange(toggleSelectionKey(normalizedSelectedKeys, key, checked));
+  };
+
+  const handleTogglePage = (checked: boolean) => {
+    if (!onSelectionChange || pageEligibleKeys.length === 0) return;
+    if (checked) {
+      onSelectionChange(mergeSelectionKeys(normalizedSelectedKeys, pageEligibleKeys));
+    } else {
+      onSelectionChange(removeSelectionKeys(normalizedSelectedKeys, pageEligibleKeys));
+    }
+  };
+
+  const handleSelectAllResults = () => {
+    if (!onSelectionChange || allResultEligibleKeys.length === 0) return;
+    onSelectionChange(mergeSelectionKeys(normalizedSelectedKeys, allResultEligibleKeys));
+  };
+
+  const handleClearSelection = () => {
+    if (!onSelectionChange) return;
+    onSelectionChange([]);
+  };
 
   const handleDefaultCsvExport = () => {
     if (onExport) {
@@ -302,6 +391,53 @@ export function DataTable<T>({
         </div>
       )}
 
+      {selectable && !loading && (normalizedSelectedKeys.length > 0 || pageEligibleKeys.length > 0) && (
+        <div className="px-3.5 sm:px-4 py-2 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/90 dark:bg-[#162238] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="md:hidden inline-flex items-center gap-2 min-h-[36px] pr-1 cursor-pointer select-none text-[#172033] dark:text-slate-200 font-medium">
+              <input
+                type="checkbox"
+                checked={pageMetrics.allSelectedOnScope && pageEligibleKeys.length > 0}
+                disabled={pageEligibleKeys.length === 0}
+                onChange={(e) => handleTogglePage(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 dark:border-[#24344D] text-[#2563EB] focus:ring-[#2563EB]"
+              />
+              <span>Select page ({pageEligibleKeys.length})</span>
+            </label>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#172033] dark:text-slate-100 tabular-nums">
+              <CheckSquare className="w-3.5 h-3.5 text-[#2563EB]" />
+              Selected: {normalizedSelectedKeys.length} {selectionLabel}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {allResultEligibleKeys.length > 0 && !allResultsMetrics.allSelectedOnScope && (
+              <button
+                type="button"
+                onClick={handleSelectAllResults}
+                className="text-[11px] font-semibold text-[#2563EB] dark:text-blue-400 hover:underline px-2 py-1 rounded hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors"
+              >
+                Select All Results ({allResultEligibleKeys.length})
+              </button>
+            )}
+            {allResultsMetrics.allSelectedOnScope && allResultEligibleKeys.length > 0 && (
+              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                All {allResultEligibleKeys.length} eligible results selected
+              </span>
+            )}
+            {normalizedSelectedKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearSelection}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 px-2 py-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+              >
+                <X className="w-3 h-3" />
+                Clear Selection
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Responsive Mobile Card View (< md) */}
       <div className="md:hidden divide-y divide-[#E2E8F0] dark:divide-[#24344D]">
         {loading ? (
@@ -326,15 +462,38 @@ export function DataTable<T>({
           </div>
         ) : (
           pagedData.map((row, idx) => {
+            const keyStr = String(rowKey(row, startIdx + idx));
+            const eligible = !selectable || rowEligible(row);
+            const isSelected = selectable && selectedKeySet.has(keyStr);
+
             if (renderMobileCard) {
               return (
                 <div
-                  key={rowKey(row, startIdx + idx)}
+                  key={keyStr}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
                   className={`p-3.5 ${onRowClick ? 'cursor-pointer active:bg-slate-50 dark:active:bg-[#17243A]/70' : ''} ${
-                    rowClassName ? rowClassName(row) : ''
-                  }`}
+                    isSelected ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''
+                  } ${rowClassName ? rowClassName(row) : ''}`}
                 >
+                  {selectable && (
+                    <div
+                      className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-[#1E2E47]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <label className={`inline-flex items-center gap-2 min-h-[36px] text-xs font-medium ${eligible ? 'cursor-pointer text-[#172033] dark:text-slate-200' : 'opacity-45 cursor-not-allowed text-slate-400'}`}>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={!eligible}
+                          onChange={(e) => handleToggleRowKey(keyStr, e.target.checked)}
+                          aria-label={`Select ${keyStr}`}
+                          className="w-4 h-4 rounded border-slate-300 dark:border-[#24344D] text-[#2563EB] focus:ring-[#2563EB]"
+                        />
+                        <span className="font-mono text-[11px]">{keyStr}</span>
+                      </label>
+                      {!eligible && <span className="text-[10px] text-slate-400">Not printable</span>}
+                    </div>
+                  )}
                   {renderMobileCard(row, startIdx + idx)}
                 </div>
               );
@@ -344,12 +503,31 @@ export function DataTable<T>({
             const actionCols = activeColumns.filter((c) => c.key === 'actions' || c.key === 'action');
             return (
               <div
-                key={rowKey(row, startIdx + idx)}
+                key={keyStr}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
                 className={`p-3.5 space-y-2.5 ${onRowClick ? 'cursor-pointer active:bg-slate-50 dark:active:bg-[#17243A]/70' : ''} ${
-                  rowClassName ? rowClassName(row) : ''
-                }`}
+                  isSelected ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''
+                } ${rowClassName ? rowClassName(row) : ''}`}
               >
+                {selectable && (
+                  <div
+                    className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-[#1E2E47]"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <label className={`inline-flex items-center gap-2 min-h-[36px] text-xs font-medium ${eligible ? 'cursor-pointer text-[#172033] dark:text-slate-200' : 'opacity-45 cursor-not-allowed text-slate-400'}`}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={!eligible}
+                        onChange={(e) => handleToggleRowKey(keyStr, e.target.checked)}
+                        aria-label={`Select ${keyStr}`}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-[#24344D] text-[#2563EB] focus:ring-[#2563EB]"
+                      />
+                      <span className="font-mono text-[11px]">{isSelected ? 'Selected' : 'Select for QR'}</span>
+                    </label>
+                    {!eligible && <span className="text-[10px] text-slate-400">Not printable</span>}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2.5 text-xs">
                   {dataCols.map((col, colIdx) => (
                     <div key={col.key} className={`min-w-0 ${colIdx === 0 ? 'min-[400px]:col-span-2' : ''}`}>
@@ -380,6 +558,20 @@ export function DataTable<T>({
         <table className="data-table">
           <thead>
             <tr>
+              {selectable && (
+                <th className="w-10 text-center" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    ref={masterCheckboxRef}
+                    type="checkbox"
+                    checked={pageMetrics.allSelectedOnScope && pageEligibleKeys.length > 0}
+                    disabled={pageEligibleKeys.length === 0}
+                    onChange={(e) => handleTogglePage(e.target.checked)}
+                    aria-label="Select all eligible records on current page"
+                    title="Select or deselect all eligible records on this page"
+                    className="w-4 h-4 rounded border-slate-300 dark:border-[#24344D] text-[#2563EB] focus:ring-[#2563EB] cursor-pointer disabled:opacity-40"
+                  />
+                </th>
+              )}
               {activeColumns.map((col) => {
                 const alignCls =
                   col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left';
@@ -435,6 +627,11 @@ export function DataTable<T>({
             {loading ? (
               Array.from({ length: 5 }).map((_, rIdx) => (
                 <tr key={`skel-${rIdx}`} aria-label={loadingText}>
+                  {selectable && (
+                    <td className="py-3 text-center">
+                      <div className="skeleton h-4 w-4 mx-auto" />
+                    </td>
+                  )}
                   {activeColumns.map((c) => (
                     <td key={c.key} className="py-3">
                       <div className="skeleton h-4 w-full max-w-[160px]" />
@@ -444,7 +641,7 @@ export function DataTable<T>({
               ))
             ) : pagedData.length === 0 ? (
               <tr>
-                <td colSpan={Math.max(1, activeColumns.length)} className="py-12 text-center">
+                <td colSpan={Math.max(1, activeColumns.length + (selectable ? 1 : 0))} className="py-12 text-center">
                   <div className="flex flex-col items-center justify-center text-[#64748B] dark:text-slate-400">
                     <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-center mb-2.5">
                       <Inbox className="w-5 h-5 text-slate-400" />
@@ -455,12 +652,28 @@ export function DataTable<T>({
                 </td>
               </tr>
             ) : (
-              pagedData.map((row, idx) => (
+              pagedData.map((row, idx) => {
+                const keyStr = String(rowKey(row, startIdx + idx));
+                const eligible = !selectable || rowEligible(row);
+                const isSelected = selectable && selectedKeySet.has(keyStr);
+                return (
                 <tr
-                  key={rowKey(row, startIdx + idx)}
+                  key={keyStr}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={`${onRowClick ? 'cursor-pointer' : ''} ${rowClassName ? rowClassName(row) : ''}`}
+                  className={`${onRowClick ? 'cursor-pointer' : ''} ${isSelected ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''} ${rowClassName ? rowClassName(row) : ''}`}
                 >
+                  {selectable && (
+                    <td className="w-10 text-center" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={!eligible}
+                        onChange={(e) => handleToggleRowKey(keyStr, e.target.checked)}
+                        aria-label={`Select ${keyStr}`}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-[#24344D] text-[#2563EB] focus:ring-[#2563EB] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      />
+                    </td>
+                  )}
                   {activeColumns.map((col) => {
                     const alignCls =
                       col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left';
@@ -471,7 +684,8 @@ export function DataTable<T>({
                     );
                   })}
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

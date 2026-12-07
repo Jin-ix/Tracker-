@@ -26,6 +26,24 @@ def generate_qr_image_bytes(payload: str) -> io.BytesIO:
     return buf
 
 from reportlab.graphics.barcode import createBarcodeDrawing
+from reportlab.graphics import renderSVG
+from reportlab.lib.pagesizes import landscape
+
+
+def generate_qr_data_url(payload: str, code_type: str = "QR") -> str:
+    """Return a sharp base64 data URL (PNG for QR, SVG for DataMatrix) for preview/print grids."""
+    import base64
+
+    if code_type.upper() == "DATAMATRIX":
+        drawing = createBarcodeDrawing("ECC200DataMatrix", value=payload, width=180, height=180)
+        svg_str = renderSVG.drawToString(drawing)
+        encoded = base64.b64encode(svg_str.encode("utf-8")).decode("ascii")
+        return f"data:image/svg+xml;base64,{encoded}"
+
+    buf = generate_qr_image_bytes(payload)
+    encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
 
 def generate_single_label_pdf(
     part_data: dict,
@@ -85,67 +103,121 @@ def generate_label_sheet_pdf(
     items: list,
     labels_per_row: int = 3,
     labels_per_col: int = 8,
-    code_type: str = "QR"
+    code_type: str = "QR",
+    page_size: str = "A4",
+    orientation: str = "portrait",
+    margin_mm: float = 10.0,
+    gap_mm: float = 4.0,
+    label_height_mm: float | None = None,
+    include_part_number: bool = True,
+    include_serial_lot: bool = True,
 ) -> bytes:
     """
-    Generates an A4 label sheet grid (e.g. 24 labels per sheet: 3 columns x 8 rows).
-    Supports QR and Data Matrix barcode types.
+    Generates a multi-page A4/Letter label sheet grid without splitting labels across pages.
+    Supports configurable labels per row, page size, portrait/landscape orientation, margins, and spacing.
     """
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
-    page_w, page_h = A4
-    
-    col_w = (page_w - 20 * mm) / labels_per_row
-    row_h = (page_h - 20 * mm) / labels_per_col
-    
     from reportlab.lib.utils import ImageReader
-    
+
+    base_size = letter if (page_size or "A4").strip().upper() == "LETTER" else A4
+    sheet_size = landscape(base_size) if (orientation or "portrait").strip().lower() == "landscape" else base_size
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=sheet_size)
+    page_w, page_h = sheet_size
+
+    cols = max(1, min(6, int(labels_per_row or 3)))
+    margin_pt = max(4.0, min(25.0, float(margin_mm))) * mm
+    gap_pt = max(0.0, min(15.0, float(gap_mm))) * mm
+
+    usable_w = max(40 * mm, page_w - 2 * margin_pt)
+    usable_h = max(40 * mm, page_h - 2 * margin_pt)
+    cell_w = (usable_w - gap_pt * (cols - 1)) / cols
+
+    if label_height_mm is not None and label_height_mm > 0:
+        target_row_h = max(24.0, min(90.0, float(label_height_mm))) * mm
+        rows = max(1, int((usable_h + gap_pt) // (target_row_h + gap_pt)))
+        cell_h = (usable_h - gap_pt * (rows - 1)) / rows
+        if cell_h > target_row_h * 1.15:
+            cell_h = target_row_h
+    else:
+        rows = max(1, min(12, int(labels_per_col or 8)))
+        cell_h = (usable_h - gap_pt * (rows - 1)) / rows
+
     current_label = 0
     total_labels = len(items)
-    
+
     while current_label < total_labels:
-        for r in range(labels_per_col):
-            for col in range(labels_per_row):
+        for r in range(rows):
+            for col in range(cols):
                 if current_label >= total_labels:
                     break
                 item = items[current_label]
                 part_data = item["part"]
                 qr_payload = item["qr_payload"]
-                
-                x = 10 * mm + col * col_w
-                y = page_h - 10 * mm - (r + 1) * row_h
-                
-                # Draw border rectangle
-                c.setStrokeColor(colors.lightgrey)
-                c.rect(x + 1 * mm, y + 1 * mm, col_w - 2 * mm, row_h - 2 * mm)
-                
-                qr_size = min(col_w * 0.45, row_h - 6 * mm)
-                bx = x + 2 * mm
-                by = y + (row_h - qr_size) / 2
-                
-                if code_type.upper() == "DATAMATRIX":
-                    d = createBarcodeDrawing('ECC200DataMatrix', value=qr_payload, width=qr_size, height=qr_size)
-                    d.drawOn(c, bx, by)
+
+                x = margin_pt + col * (cell_w + gap_pt)
+                y = page_h - margin_pt - (r + 1) * cell_h - r * gap_pt
+
+                c.setStrokeColor(colors.HexColor("#CBD5E1"))
+                c.setLineWidth(0.6)
+                c.roundRect(x, y, cell_w, cell_h, 2 * mm, stroke=1, fill=0)
+
+                # Vertical card layout for narrower multi-column sheets, side-by-side otherwise
+                narrow_cell = cell_w < 54 * mm
+                if narrow_cell:
+                    qr_size = min(cell_w - 6 * mm, cell_h * 0.56)
+                    bx = x + (cell_w - qr_size) / 2
+                    by = y + cell_h - qr_size - 2.5 * mm
+                    if code_type.upper() == "DATAMATRIX":
+                        d = createBarcodeDrawing("ECC200DataMatrix", value=qr_payload, width=qr_size, height=qr_size)
+                        d.drawOn(c, bx, by)
+                    else:
+                        qr_img = ImageReader(generate_qr_image_bytes(qr_payload))
+                        c.drawImage(qr_img, bx, by, width=qr_size, height=qr_size)
+
+                    c.setFillColor(colors.black)
+                    c.setFont("Helvetica-Bold", 7.5)
+                    c.drawCentredString(x + cell_w / 2, by - 3.5 * mm, str(part_data.get("id", ""))[:22])
+                    c.setFont("Helvetica", 6.5)
+                    c.drawCentredString(x + cell_w / 2, by - 7.0 * mm, str(part_data.get("name", ""))[:24])
+                    if include_part_number and by - 10.2 * mm > y + 1.5 * mm:
+                        c.setFont("Helvetica", 6)
+                        c.setFillColor(colors.HexColor("#475569"))
+                        c.drawCentredString(x + cell_w / 2, by - 10.2 * mm, str(part_data.get("part_number", ""))[:22])
                 else:
-                    qr_buf = generate_qr_image_bytes(qr_payload)
-                    qr_img = ImageReader(qr_buf)
-                    c.drawImage(qr_img, bx, by, width=qr_size, height=qr_size)
-                
-                # Draw Text
-                tx = x + qr_size + 4 * mm
-                c.setFillColor(colors.black)
-                c.setFont("Helvetica-Bold", 7)
-                c.drawString(tx, y + row_h - 8 * mm, "ID: " + str(part_data.get("id", "")))
-                c.setFont("Helvetica", 6.5)
-                c.drawString(tx, y + row_h - 13 * mm, "No: " + str(part_data.get("part_number", "")))
-                c.drawString(tx, y + row_h - 18 * mm, "Name: " + str(part_data.get("name", ""))[:15])
-                c.drawString(tx, y + row_h - 23 * mm, "Lot: " + str(part_data.get("lot", "")))
-                
+                    qr_size = min(cell_w * 0.42, cell_h - 5 * mm)
+                    bx = x + 2.5 * mm
+                    by = y + (cell_h - qr_size) / 2
+                    if code_type.upper() == "DATAMATRIX":
+                        d = createBarcodeDrawing("ECC200DataMatrix", value=qr_payload, width=qr_size, height=qr_size)
+                        d.drawOn(c, bx, by)
+                    else:
+                        qr_img = ImageReader(generate_qr_image_bytes(qr_payload))
+                        c.drawImage(qr_img, bx, by, width=qr_size, height=qr_size)
+
+                    tx = bx + qr_size + 3 * mm
+                    max_chars = max(14, int((cell_w - qr_size - 7 * mm) / (1.8 * mm)))
+                    c.setFillColor(colors.black)
+                    c.setFont("Helvetica-Bold", 7.5)
+                    c.drawString(tx, y + cell_h - 6.5 * mm, str(part_data.get("id", ""))[:max_chars])
+
+                    c.setFont("Helvetica-Bold", 6.5)
+                    c.drawString(tx, y + cell_h - 11.2 * mm, str(part_data.get("name", ""))[:max_chars])
+
+                    next_y = y + cell_h - 15.8 * mm
+                    c.setFont("Helvetica", 6)
+                    c.setFillColor(colors.HexColor("#334155"))
+                    if include_part_number and next_y > y + 2 * mm:
+                        c.drawString(tx, next_y, f"Part No: {str(part_data.get('part_number', ''))}"[:max_chars])
+                        next_y -= 4.2 * mm
+                    if include_serial_lot and next_y > y + 2 * mm:
+                        c.drawString(tx, next_y, f"Lot: {str(part_data.get('lot', '—'))}"[:max_chars])
+
                 current_label += 1
             if current_label >= total_labels:
                 break
         c.showPage()
-        
+
     c.save()
     buf.seek(0)
     return buf.getvalue()

@@ -1,10 +1,9 @@
 import uuid
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query, Response
-from sqlalchemy import text
+from sqlalchemy import func, or_, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional, Dict, Any
 from app.database import get_db
 from app.models import (
@@ -14,13 +13,17 @@ from app.models import (
 )
 from app.schemas import (
     PartUnitCreate, PartUnitOut, PartUnitDispatchRequest,
-    PartUnitReturnRequest, PartUnitLifecycleRequest
+    PartUnitReturnRequest, PartUnitLifecycleRequest,
+    BulkLabelPreviewRequest, BulkLabelAuditRequest, BulkLabelSheetPdfRequest,
 )
 from app.rbac import get_current_user, require_admin, require_staff_or_admin, check_location_permission, can_read_record, scope_to_user_locations
 from app.audit import log_audit
 from app.config import settings
 from app.qr_payload import generate_qr_token, build_secure_qr_payload
-from app.pdf_generator import generate_single_label_pdf, generate_qr_image_bytes
+from app.pdf_generator import (
+    generate_single_label_pdf, generate_qr_image_bytes,
+    generate_qr_data_url, generate_label_sheet_pdf,
+)
 from app.realtime import manager
 from app.security.ids import clean_search, normalize_uid, safe_filename_part
 from app.security.logging import (
@@ -484,6 +487,256 @@ def create_part_unit(
         "created_by": unit.created_by,
         "created_at": unit.created_at,
     }
+
+
+def _unit_to_label_data(unit: PartUnit) -> Dict[str, Any]:
+    catalog = unit.catalog
+    return {
+        "id": unit.uid,
+        "uid": unit.uid,
+        "part_number": catalog.part_number if catalog else unit.uid,
+        "revision": catalog.revision if catalog else "A",
+        "name": catalog.name if catalog else "Mechanical Part",
+        "material": catalog.material if catalog else None,
+        "lot_number": unit.lot_number,
+        "serial_number": unit.serial_number,
+        "lot": unit.lot_number,
+        "serial": unit.serial_number,
+        "quantity": unit.quantity or 1,
+        "status": unit.current_status,
+        "location_id": unit.current_location_id,
+        "location_name": unit.location.name if unit.location else None,
+        "qr_payload": unit.qr_payload or unit.uid,
+    }
+
+
+def _resolve_authorized_units_for_labels(
+    db: Session,
+    user: User,
+    uids: List[str],
+) -> tuple[List[PartUnit], List[str]]:
+    """Fetch requested PartUnits in order, enforcing facility scope and ensuring signed QR payloads."""
+    ordered_uids: List[str] = []
+    seen: set[str] = set()
+    for raw in uids:
+        uid = normalize_uid(raw) if raw else ""
+        if uid and uid not in seen:
+            seen.add(uid)
+            ordered_uids.append(uid)
+
+    if not ordered_uids:
+        raise HTTPException(status_code=400, detail="At least one valid UID must be selected")
+
+    units = (
+        db.query(PartUnit)
+        .options(joinedload(PartUnit.catalog), joinedload(PartUnit.location))
+        .filter(PartUnit.uid.in_(ordered_uids))
+        .all()
+    )
+    by_uid = {u.uid: u for u in units}
+
+    authorized: List[PartUnit] = []
+    skipped: List[str] = []
+    forbidden_count = 0
+    needs_commit = False
+    now = datetime.datetime.utcnow()
+
+    for uid in ordered_uids:
+        unit = by_uid.get(uid)
+        if not unit:
+            skipped.append(uid)
+            continue
+        if not can_read_record(user, unit.current_location_id):
+            forbidden_count += 1
+            skipped.append(uid)
+            continue
+        if not unit.qr_token or not unit.qr_payload:
+            unit.qr_token = unit.qr_token or generate_qr_token()
+            unit.qr_payload = build_secure_qr_payload(unit.qr_token, settings.QR_HMAC_SECRET)
+            unit.qr_generated_at = unit.qr_generated_at or now
+            unit.qr_version = "PT2"
+            needs_commit = True
+        authorized.append(unit)
+
+    if needs_commit:
+        db.commit()
+
+    if not authorized:
+        if forbidden_count > 0:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied to the selected part records for your facility scope",
+            )
+        raise HTTPException(status_code=404, detail="No matching part UIDs were found")
+
+    return authorized, skipped
+
+
+def _record_bulk_label_audit(
+    db: Session,
+    user: User,
+    units: List[PartUnit],
+    code_type: str = "QR",
+    label_format: str = "a4_grid",
+    operation_type: str = "browser_print",
+    reason: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist one LabelPrintHistory row per printed unit and a single batch AuditLog event."""
+    now = datetime.datetime.utcnow()
+    unit_ids = [u.id for u in units]
+    prior_rows = (
+        db.query(LabelPrintHistory.part_unit_id, func.count(LabelPrintHistory.id))
+        .filter(LabelPrintHistory.part_unit_id.in_(unit_ids))
+        .group_by(LabelPrintHistory.part_unit_id)
+        .all()
+    )
+    prior_counts = {part_unit_id: count for part_unit_id, count in prior_rows}
+
+    entries: List[LabelPrintHistory] = []
+    printed_uids: List[str] = []
+    normalized_code = code_type.upper()
+    fmt = label_format or "a4_grid"
+
+    for unit in units:
+        copy_type = "Initial" if prior_counts.get(unit.id, 0) == 0 else "Reprint"
+        printed_uids.append(unit.uid)
+        entries.append(
+            LabelPrintHistory(
+                part_unit_id=unit.id,
+                printed_by=user.id,
+                printed_at=now,
+                copy_type=copy_type,
+                code_type=normalized_code,
+                format=fmt,
+                reason=reason,
+            )
+        )
+
+    db.add_all(entries)
+    db.commit()
+
+    audit_summary = {
+        "printed_uids": printed_uids,
+        "label_count": len(printed_uids),
+        "code_type": normalized_code,
+        "format": fmt,
+        "operation_type": operation_type,
+        "reason": reason,
+        "printed_at": now.isoformat(),
+    }
+    log_audit(
+        db,
+        user.id,
+        "PRINT_BULK_QR_LABELS",
+        "PartUnitBatch",
+        f"batch_{len(printed_uids)}",
+        after=audit_summary,
+    )
+    return audit_summary
+
+
+@router.post("/bulk-labels/preview", response_model=Dict[str, Any])
+def preview_bulk_qr_labels(
+    payload: BulkLabelPreviewRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff_or_admin),
+):
+    """Render bulk label preview metadata and QR/DataMatrix images without recording print audit logs."""
+    rate_limit("bulk-label-preview", 60, 60, key="user")(request, user)
+    units, skipped_uids = _resolve_authorized_units_for_labels(db, user, payload.uids)
+
+    items = []
+    for unit in units:
+        info = _unit_to_label_data(unit)
+        info["code_type"] = payload.code_type
+        info["qr_data_url"] = generate_qr_data_url(info["qr_payload"], payload.code_type)
+        items.append(info)
+
+    return {
+        "items": items,
+        "total": len(items),
+        "code_type": payload.code_type,
+        "skipped_uids": skipped_uids,
+    }
+
+
+@router.post("/bulk-labels/audit", response_model=Dict[str, Any])
+def record_bulk_qr_print_audit(
+    payload: BulkLabelAuditRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff_or_admin),
+):
+    """Record print audit history when the user confirms a bulk browser print or export."""
+    rate_limit("bulk-label-audit", 60, 60, key="user")(request, user)
+    units, skipped_uids = _resolve_authorized_units_for_labels(db, user, payload.uids)
+    summary = _record_bulk_label_audit(
+        db,
+        user,
+        units,
+        code_type=payload.code_type,
+        label_format=payload.label_format or "a4_grid",
+        operation_type=payload.operation_type,
+        reason=payload.reason,
+    )
+    return {
+        "status": "recorded",
+        "skipped_uids": skipped_uids,
+        **summary,
+    }
+
+
+@router.post("/bulk-label-sheet.pdf")
+def generate_bulk_part_unit_label_sheet(
+    payload: BulkLabelSheetPdfRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff_or_admin),
+):
+    """Generate a printable multi-page A4/Letter PDF label sheet for selected PartUnits and log audit once."""
+    rate_limit("bulk-label-pdf", 30, 60, key="user")(request, user)
+    units, _ = _resolve_authorized_units_for_labels(db, user, payload.uids)
+
+    sheet_items = []
+    for unit in units:
+        info = _unit_to_label_data(unit)
+        sheet_items.append({"part": info, "qr_payload": info["qr_payload"]})
+
+    pdf_bytes = generate_label_sheet_pdf(
+        items=sheet_items,
+        labels_per_row=payload.labels_per_row,
+        labels_per_col=payload.labels_per_col,
+        code_type=payload.code_type,
+        page_size=payload.page_size,
+        orientation=payload.orientation,
+        margin_mm=payload.margin_mm,
+        gap_mm=payload.gap_mm,
+        label_height_mm=payload.label_height_mm,
+        include_part_number=payload.include_part_number,
+        include_serial_lot=payload.include_serial_lot,
+    )
+
+    label_fmt = payload.label_format or f"{payload.page_size}_{payload.orientation}_{payload.labels_per_row}col"
+    _record_bulk_label_audit(
+        db,
+        user,
+        units,
+        code_type=payload.code_type,
+        label_format=label_fmt,
+        operation_type="pdf_download",
+        reason=payload.reason,
+    )
+
+    stamp = datetime.datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename=tracker_qr_labels_{len(units)}_{stamp}.pdf",
+            "X-Label-Count": str(len(units)),
+        },
+    )
 
 
 @router.get("/{uid}", response_model=Dict[str, Any])

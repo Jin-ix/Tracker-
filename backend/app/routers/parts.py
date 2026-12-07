@@ -23,7 +23,7 @@ from app.security.rate_limit import rate_limit
 router = APIRouter(prefix="/parts", tags=["parts"])
 
 BULK_IMPORT_MAX_ROWS = 5000
-BULK_LABEL_MAX_ITEMS = 100
+BULK_LABEL_MAX_ITEMS = 200
 
 def generate_part_id(db: Session) -> str:
     current_year = datetime.datetime.utcnow().year

@@ -27,6 +27,9 @@ import {
   StatusBadge,
   TableSkeleton,
 } from '../../components/ui';
+import { BulkSelectionToolbar } from '../../components/parts/BulkSelectionToolbar';
+import { BulkQrPrintModal } from '../../components/parts/BulkQrPrintModal';
+import { toggleSelectionKey } from '../../utils/qrSelection';
 
 interface InventoryOverallStats {
   total_parts: number;
@@ -101,6 +104,8 @@ export const Inventory: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [partyFilter, setPartyFilter] = useState<string>('all');
+  const [selectedUids, setSelectedUids] = useState<string[]>([]);
+  const [showBulkModal, setShowBulkModal] = useState<boolean>(false);
 
   const basePath = user?.role === 'viewer' ? '/viewer' : '/admin';
   const getDetailPath = useCallback(
@@ -496,8 +501,22 @@ export const Inventory: React.FC = () => {
               subtitle={`Showing ${filteredItems.length} of ${items.length} serialized & tracked inventory records`}
               data={filteredItems}
               columns={columns}
-              rowKey={(row) => row.id}
+              rowKey={(row) => (row.record_source === 'part_unit' ? row.uid : row.id)}
               loading={loading}
+              selectable={canReceiveInventory}
+              selectedKeys={selectedUids}
+              onSelectionChange={setSelectedUids}
+              isRowSelectable={(row) => row.record_source === 'part_unit'}
+              toolbarActions={
+                canReceiveInventory ? (
+                  <BulkSelectionToolbar
+                    selectedCount={selectedUids.length}
+                    canPrint={canReceiveInventory}
+                    onPrint={() => setShowBulkModal(true)}
+                    onClear={() => setSelectedUids([])}
+                  />
+                ) : undefined
+              }
               searchPlaceholder="Search UID, part name, part number, serial, lot, client/vendor, DC..."
               searchableKeys={(row) => [
                 row.uid,
@@ -635,6 +654,15 @@ export const Inventory: React.FC = () => {
             />
           )}
         </>
+      )}
+
+      {canReceiveInventory && (
+        <BulkQrPrintModal
+          open={showBulkModal}
+          onClose={() => setShowBulkModal(false)}
+          selectedUids={selectedUids}
+          onRemoveUid={(uid) => setSelectedUids((prev) => toggleSelectionKey(prev, uid, false))}
+        />
       )}
     </div>
   );

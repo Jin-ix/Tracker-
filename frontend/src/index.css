@@ -294,4 +294,53 @@
     border-color: #CBD5E1 !important;
     background: #FFFFFF !important;
   }
+
+  body.printing-bulk-qr #root {
+    display: none !important;
+  }
+
+  body.printing-bulk-qr #bulk-qr-print-root {
+    display: block !important;
+    width: 100% !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+#bulk-qr-print-root {
+  display: none;
+}
+
+.bulk-qr-print-grid {
+  display: grid;
+  width: 100%;
+  align-content: start;
+}
+
+.bulk-qr-print-cell {
+  border: 0.75pt solid #CBD5E1;
+  border-radius: 3pt;
+  padding: 2mm 2.5mm;
+  display: flex;
+  align-items: center;
+  gap: 2.5mm;
+  background: #FFFFFF;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.bulk-qr-print-img {
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+
+.bulk-qr-print-page-break {
+  break-after: page;
+  page-break-after: always;
 }

@@ -436,3 +436,50 @@ export interface StockMovement {
   timestamp: string;
   notes?: string;
 }
+
+export type BulkCodeType = 'QR' | 'DATAMATRIX';
+export type BulkPageSize = 'A4' | 'LETTER';
+export type BulkOrientation = 'portrait' | 'landscape';
+
+export interface BulkQrPreviewItem {
+  id: string;
+  uid: string;
+  part_number: string;
+  revision?: string;
+  name: string;
+  material?: string | null;
+  lot_number?: string | null;
+  serial_number?: string | null;
+  lot?: string | null;
+  serial?: string | null;
+  quantity?: number;
+  status?: string;
+  location_id?: string | null;
+  location_name?: string | null;
+  qr_payload: string;
+  code_type: BulkCodeType;
+  qr_data_url: string;
+}
+
+export interface BulkQrPreviewResponse {
+  items: BulkQrPreviewItem[];
+  total: number;
+  code_type: BulkCodeType;
+  skipped_uids: string[];
+}
+
+export interface BulkLabelSheetPdfPayload {
+  uids: string[];
+  code_type: BulkCodeType;
+  page_size: BulkPageSize;
+  orientation: BulkOrientation;
+  labels_per_row: number;
+  labels_per_col: number;
+  margin_mm: number;
+  gap_mm: number;
+  label_height_mm?: number;
+  include_part_number: boolean;
+  include_serial_lot: boolean;
+  label_format?: string;
+  reason?: string;
+}

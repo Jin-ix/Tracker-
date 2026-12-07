@@ -1,6 +1,13 @@
 const API_BASE = '/api';
 
-import type { User, UserActivityLogItem, UserDirectoryStats } from '../types';
+import type {
+  User,
+  UserActivityLogItem,
+  UserDirectoryStats,
+  BulkCodeType,
+  BulkQrPreviewResponse,
+  BulkLabelSheetPdfPayload,
+} from '../types';
 
 const CSRF_COOKIE = 'tracker_csrf';
 const CSRF_HEADER = 'X-CSRF-Token';
@@ -132,6 +139,36 @@ export function openAuthorizedPdf(endpoint: string): void {
   window.open(`${API_BASE}${endpoint}`, '_blank', 'noopener');
 }
 
+/**
+ * POST a JSON payload and download the binary response (e.g. multi-page QR label PDF sheet).
+ * Sends the same-origin session cookie and CSRF header just like apiRequest.
+ */
+export async function postAuthorizedBlob(endpoint: string, body: unknown): Promise<{ blob: Blob; filename?: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const csrf = readCsrfToken();
+  if (csrf) {
+    headers[CSRF_HEADER] = csrf;
+  }
+  const response = await fetch(`${API_BASE}${endpoint}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => null);
+    const error: any = new Error(err?.detail || `HTTP Error ${response.status}`);
+    error.status = response.status;
+    error.detail = err?.detail;
+    throw error;
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename=([^;]+)/i);
+  const filename = match ? match[1].replace(/["']/g, '').trim() : undefined;
+  return { blob, filename };
+}
+
 // ── 13-TABLE & QR LIFECYCLE API METHODS ────────────────────────────
 
 export const trackerApi = {
@@ -211,6 +248,24 @@ export const trackerApi = {
     openAuthorizedPdf(`/part-units/${encodeURIComponent(uid)}/label.pdf?${qs.toString()}`);
   },
   getQrPreviewUrl: (uid: string) => fetchAuthorizedBlobUrl(`/part-units/${encodeURIComponent(uid)}/qr.png`),
+  previewBulkQrLabels: (uids: string[], codeType: BulkCodeType = 'QR'): Promise<BulkQrPreviewResponse> =>
+    apiRequest('/part-units/bulk-labels/preview', {
+      method: 'POST',
+      body: JSON.stringify({ uids, code_type: codeType }),
+    }),
+  recordBulkPrintAudit: (payload: {
+    uids: string[];
+    code_type: BulkCodeType;
+    label_format?: string;
+    operation_type?: 'browser_print' | 'pdf_download';
+    reason?: string;
+  }) =>
+    apiRequest('/part-units/bulk-labels/audit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  downloadBulkLabelSheetPdf: (payload: BulkLabelSheetPdfPayload) =>
+    postAuthorizedBlob('/part-units/bulk-label-sheet.pdf', payload),
 
   // Attachments
   getAttachments: (entityType?: string, entityId?: string) => {

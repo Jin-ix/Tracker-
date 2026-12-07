@@ -912,3 +912,92 @@ class SecurityEventOut(BaseModel):
 class SecurityEventTypeCount(BaseModel):
     event_type: str
     count: int
+
+
+def _normalize_uid_list(value: Any) -> List[str]:
+    if not isinstance(value, list):
+        raise ValueError("uids must be a list")
+    cleaned: List[str] = []
+    seen: set[str] = set()
+    for raw in value:
+        uid = str(raw).strip() if raw is not None else ""
+        if not uid:
+            continue
+        if len(uid) > 100:
+            raise ValueError("UID length exceeds maximum of 100 characters")
+        if uid not in seen:
+            seen.add(uid)
+            cleaned.append(uid)
+    if not cleaned:
+        raise ValueError("At least one valid UID must be selected")
+    if len(cleaned) > 200:
+        raise ValueError("At most 200 UIDs can be processed in a single batch")
+    return cleaned
+
+
+class _BulkUidSelectionBase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    uids: List[str] = Field(min_length=1, max_length=250)
+    code_type: Literal["QR", "DATAMATRIX"] = "QR"
+
+    @field_validator("uids", mode="before")
+    @classmethod
+    def _clean_uids(cls, v: Any) -> List[str]:
+        return _normalize_uid_list(v)
+
+    @field_validator("code_type", mode="before")
+    @classmethod
+    def _norm_code_type(cls, v: Any) -> str:
+        return str(v or "QR").strip().upper()
+
+
+class BulkLabelPreviewRequest(_BulkUidSelectionBase):
+    pass
+
+
+class BulkLabelAuditRequest(_BulkUidSelectionBase):
+    label_format: Optional[str] = Field(default="a4_grid", max_length=64)
+    operation_type: Literal["browser_print", "pdf_download"] = "browser_print"
+    reason: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("label_format", "reason", mode="before")
+    @classmethod
+    def _trim_optional(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s or None
+
+
+class BulkLabelSheetPdfRequest(_BulkUidSelectionBase):
+    page_size: Literal["A4", "LETTER"] = "A4"
+    orientation: Literal["portrait", "landscape"] = "portrait"
+    labels_per_row: int = Field(default=3, ge=1, le=6)
+    labels_per_col: int = Field(default=8, ge=1, le=14)
+    margin_mm: float = Field(default=10.0, ge=4.0, le=25.0)
+    gap_mm: float = Field(default=4.0, ge=0.0, le=15.0)
+    label_height_mm: Optional[float] = Field(default=None, ge=24.0, le=90.0)
+    include_part_number: bool = True
+    include_serial_lot: bool = True
+    label_format: Optional[str] = Field(default="a4_grid", max_length=64)
+    reason: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("page_size", mode="before")
+    @classmethod
+    def _norm_page_size(cls, v: Any) -> str:
+        return str(v or "A4").strip().upper()
+
+    @field_validator("orientation", mode="before")
+    @classmethod
+    def _norm_orientation(cls, v: Any) -> str:
+        return str(v or "portrait").strip().lower()
+
+    @field_validator("label_format", "reason", mode="before")
+    @classmethod
+    def _trim_optional(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s or None
+
