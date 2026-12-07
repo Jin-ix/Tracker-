@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine, setup_db_triggers
+from app.storage import storage
 from app.migrations import apply_schema_migrations
 from app.models import User  # noqa: F401  (ensure every model is registered before create_all)
 from app.rbac import resolve_user_from_token
@@ -76,8 +77,8 @@ app.include_router(files.router, prefix="/api")
 app.include_router(security_log.router, prefix="/api")
 
 # Stored files are private: they are served only through the authenticated /api/files router,
-# never from a public static mount.
-os.makedirs(os.path.abspath(settings.STORAGE_DIR), exist_ok=True)
+# never from a public static mount. `storage.base_dir` already resolves read-only FS fallbacks.
+os.makedirs(storage.base_dir, exist_ok=True)
 
 
 # ── Error handling: consistent, and never leaking internals ──────────

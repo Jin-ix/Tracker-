@@ -177,13 +177,28 @@ def enforce_configuration(s: "Settings") -> None:
         # Vercel terminates TLS at the edge and forwards host/proto headers to the FastAPI function.
         if "TRUST_PROXY_HEADERS" not in os.environ:
             s.TRUST_PROXY_HEADERS = True
-        # The deployment bundle directory is read-only on Vercel serverless functions; use /tmp when unset.
-        if "STORAGE_DIR" not in os.environ and s.STORAGE_DIR == "./storage_data":
-            s.STORAGE_DIR = "/tmp/tracker_storage_data"
-            logger.warning("Running on Vercel without external STORAGE_DIR; using ephemeral /tmp/tracker_storage_data.")
-        if "DATABASE_URL" not in os.environ and s.DATABASE_URL == "sqlite:///./tracker.db":
+        # The deployment bundle directory (/var/task) is read-only on Vercel serverless functions.
+        # Even when STORAGE_DIR is copied from .env as ./storage_data or a non-/tmp path, fall back
+        # to /tmp/tracker_storage_data when ./storage_data is configured or the target is not writable.
+        fallback_storage = "/tmp/tracker_storage_data"
+        normalized_storage = (s.STORAGE_DIR or "").strip().replace("\\", "/")
+        abs_storage = os.path.abspath(s.STORAGE_DIR or fallback_storage)
+        if normalized_storage in ("", ".", "./storage_data", "storage_data", "/app/storage_data"):
+            s.STORAGE_DIR = fallback_storage
+            logger.warning("Running on Vercel with %s; using ephemeral %s.", normalized_storage or "unset STORAGE_DIR", fallback_storage)
+        elif not abs_storage.startswith("/tmp"):
+            try:
+                os.makedirs(abs_storage, exist_ok=True)
+            except OSError:
+                s.STORAGE_DIR = fallback_storage
+                logger.warning(
+                    "STORAGE_DIR %s is on a read-only filesystem on Vercel; using ephemeral %s.",
+                    abs_storage,
+                    fallback_storage,
+                )
+        if s.DATABASE_URL == "sqlite:///./tracker.db":
             s.DATABASE_URL = "sqlite:////tmp/tracker.db"
-            logger.warning("Running on Vercel without DATABASE_URL; falling back to ephemeral /tmp/tracker.db.")
+            logger.warning("Running on Vercel with local SQLite; falling back to ephemeral /tmp/tracker.db.")
 
     s.DATABASE_URL = _secure_database_url(s.DATABASE_URL)
 
