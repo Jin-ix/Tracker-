@@ -106,21 +106,20 @@ export const ActionReceive: React.FC = () => {
       <form onSubmit={handleSubmit} className="card p-5 space-y-4">
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-2">Inward Condition Verification *</label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2">
             {(['OK', 'Damaged', 'Short'] as const).map((c) => (
               <button
                 key={c}
                 type="button"
                 onClick={() => setCondition(c)}
-                className={`py-3 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center justify-center gap-1 border ${
-                  condition === c
-                    ? c === 'OK'
-                      ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
-                      : c === 'Damaged'
+                className={`py-3 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center justify-center gap-1 border ${condition === c
+                  ? c === 'OK'
+                    ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                    : c === 'Damaged'
                       ? 'bg-red-50 border-red-500 text-red-800'
                       : 'bg-amber-50 border-amber-500 text-amber-800'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
               >
                 <span>{c}</span>
                 <span className="text-[10px] font-normal opacity-80">

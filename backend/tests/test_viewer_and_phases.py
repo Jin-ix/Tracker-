@@ -107,3 +107,124 @@ def test_viewer_readonly_access_to_all_v2_modules():
     r_bp_put = client.put("/api/business-parties/BP-PRECISION", headers=admin_hdr, json={"contact_person": "Updated QA Contact"})
     assert r_bp_put.status_code == 200
     assert r_bp_put.json()["contact_person"] == "Updated QA Contact"
+
+
+def test_inventory_matrix_live_db_and_no_locations():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database import Base, get_db
+    from app.models import User
+
+    admin_hdr = _login("admin", P["admin"])
+    viewer_hdr = _login("viewer", P["viewer"])
+    op_hdr = _login("operator1", P["operator1"])
+
+    # RBAC checks (use fresh TestClient without session cookies for anonymous check)
+    anon_client = TestClient(app)
+    assert anon_client.get("/api/inventory/summary").status_code == 401
+    assert client.get("/api/inventory/summary", headers=op_hdr).status_code == 403
+
+    r_admin = client.get("/api/inventory/summary", headers=admin_hdr)
+    r_viewer = client.get("/api/inventory/summary", headers=viewer_hdr)
+    assert r_admin.status_code == 200
+    assert r_viewer.status_code == 200
+
+    payload = r_admin.json()
+    # Locations must be completely removed from Inventory Matrix response
+    assert "locations" not in payload
+    assert "overall" in payload
+    assert "items" in payload
+    assert payload["total_items"] == len(payload["items"])
+
+    overall = payload["overall"]
+    for key in (
+        "total_parts",
+        "total_catalog_parts",
+        "total_units",
+        "available_stock",
+        "allocated_stock",
+        "inward_quantity",
+        "outward_quantity",
+    ):
+        assert key in overall and isinstance(overall[key], int)
+
+    # Record a genuine inward receipt and verify Inventory Matrix counts update live
+    r_in = client.post(
+        "/api/inward-dcs",
+        headers=admin_hdr,
+        json={
+            "vendor_name": "Matrix Live Vendor",
+            "receiving_location_id": "PLANT-1",
+            "purpose": "Inventory Matrix Live Verification",
+            "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 1}],
+        },
+    )
+    assert r_in.status_code == 201, r_in.text
+    in_dc_id = r_in.json()["id"]
+    in_item_id = r_in.json()["items"][0]["id"]
+
+    r_rec = client.post(
+        f"/api/inward-dcs/{in_dc_id}/receipts",
+        headers=admin_hdr,
+        json={
+            "inward_dc_item_id": in_item_id,
+            "serial_number": "SN-MATRIX-001",
+            "lot_number": "LOT-MATRIX-001",
+            "condition": "OK",
+            "inspection_status": "Passed",
+        },
+    )
+    assert r_rec.status_code == 201, r_rec.text
+    new_uid = r_rec.json()["uid"]
+
+    r_after = client.get("/api/inventory/summary", headers=admin_hdr)
+    assert r_after.status_code == 200
+    after = r_after.json()
+    assert after["overall"]["total_units"] == overall["total_units"] + 1
+    assert after["overall"]["inward_quantity"] == overall["inward_quantity"] + 1
+
+    r_filtered = client.get(f"/api/inventory/summary?search={new_uid}", headers=admin_hdr)
+    assert r_filtered.status_code == 200
+    matched = r_filtered.json()["items"]
+    assert len(matched) == 1
+    assert matched[0]["uid"] == new_uid
+    assert matched[0]["vendor_name"] == "Matrix Live Vendor"
+    assert matched[0]["inward_quantity"] == 1
+
+    # Empty database must return empty items and zero statistics (no dummy fallback data)
+    from sqlalchemy.pool import StaticPool
+    from app.rbac import require_admin_or_viewer
+
+    mem_engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=mem_engine)
+    EmptySession = sessionmaker(bind=mem_engine)
+    empty_db = EmptySession()
+    try:
+        def _override_db():
+            yield empty_db
+
+        def _override_user():
+            return User(id="USR-EMPTY-ADMIN", name="Empty Admin", username="admin", role="admin", active=True)
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[require_admin_or_viewer] = _override_user
+        r_empty = client.get("/api/inventory/summary", headers=admin_hdr)
+        assert r_empty.status_code == 200
+        empty_payload = r_empty.json()
+        assert empty_payload["items"] == []
+        assert empty_payload["total_items"] == 0
+        assert empty_payload["overall"]["total_parts"] == 0
+        assert empty_payload["overall"]["total_units"] == 0
+        assert empty_payload["overall"]["available_stock"] == 0
+        assert empty_payload["overall"]["allocated_stock"] == 0
+        assert empty_payload["overall"]["inward_quantity"] == 0
+        assert empty_payload["overall"]["outward_quantity"] == 0
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(require_admin_or_viewer, None)
+        empty_db.close()
+        mem_engine.dispose()

@@ -300,3 +300,160 @@ def test_staff_dual_access_inward_and_outward():
     # Viewer attempting to create Outward DC -> 403 Forbidden
     r_viewer_out = client.post("/api/outward-dcs", headers=viewer_headers, json=out_dc)
     assert r_viewer_out.status_code == 403
+
+
+def test_outward_dc_free_text_party_and_optional_facility_eway():
+    """Verify Outward DC creation without E-Way Bill or Dispatch Facility, plus Destination Party reuse/creation."""
+    tokens = get_tokens()
+    admin_hdr = {"Authorization": f"Bearer {tokens['admin']}"}
+    staff_hdr = {"Authorization": f"Bearer {tokens['staff']}"}
+    viewer_hdr = {"Authorization": f"Bearer {tokens['viewer']}"}
+
+    # 1. Invalid / blank / XSS destination party names rejected (422)
+    for bad_payload in (
+        {"purpose": "No party", "items": [{"catalog_id": "CAT-SH-4521", "requested_quantity": 1}]},
+        {"destination_party_name": "   ", "purpose": "Blank party", "items": [{"catalog_id": "CAT-SH-4521", "requested_quantity": 1}]},
+        {"destination_party_name": "A", "purpose": "Too short", "items": [{"catalog_id": "CAT-SH-4521", "requested_quantity": 1}]},
+        {"destination_party_name": "<script>alert(1)</script>", "purpose": "XSS", "items": [{"catalog_id": "CAT-SH-4521", "requested_quantity": 1}]},
+    ):
+        resp = client.post("/api/outward-dcs", headers=staff_hdr, json=bad_payload)
+        assert resp.status_code == 422, f"Expected 422 for {bad_payload}, got {resp.status_code}: {resp.text}"
+
+    # 2. Existing Destination Party entered as case/whitespace-variant free text reuses BP-APEX without duplicate rows
+    parties_before = client.get("/api/business-parties", headers=admin_hdr).json()
+    reused_resp = client.post(
+        "/api/outward-dcs",
+        headers=staff_hdr,
+        json={
+            "destination_party_name": "  test client   assembly  ",
+            "purpose": "Subcontract Grinding",
+            "items": [{"catalog_id": "CAT-SH-4521", "requested_quantity": 1}],
+        },
+    )
+    assert reused_resp.status_code == 201, reused_resp.text
+    assert reused_resp.json()["vendor_id"] == "BP-APEX"
+    assert reused_resp.json()["from_location_id"] == "PLANT-1"
+    parties_after_reuse = client.get("/api/business-parties", headers=admin_hdr).json()
+    assert len(parties_after_reuse) == len(parties_before)
+
+    # 3. Brand-new Destination Party submitted by Admin without facility/eway creates one BusinessParty and avoids duplicates
+    unique_party = f"  Precision   Treaters {datetime.datetime.utcnow().strftime('%H%M%S')}  "
+    expected_name = " ".join(unique_party.split())
+    new_dc_resp = client.post(
+        "/api/outward-dcs",
+        headers=admin_hdr,
+        json={
+            "destination_party_name": unique_party,
+            "purpose": "Case Hardening Batch",
+            "items": [{"catalog_id": "CAT-SH-4521", "requested_quantity": 2}],
+        },
+    )
+    assert new_dc_resp.status_code == 201, new_dc_resp.text
+    created_dc = new_dc_resp.json()
+    assert created_dc["vendor_name"] == expected_name
+    new_party_id = created_dc["vendor_id"]
+
+    # Retrieve via detail & list endpoints
+    detail_resp = client.get(f"/api/outward-dcs/{created_dc['id']}", headers=viewer_hdr)
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["vendor_name"] == expected_name
+    assert detail_resp.json()["eway_bill_number"] is None
+
+    # Re-submitting same party with lowercase/spaces reuses the newly created BusinessParty ID
+    second_resp = client.post(
+        "/api/outward-dcs",
+        headers=staff_hdr,
+        json={
+            "destination_party_name": expected_name.lower(),
+            "purpose": "Repeat Job",
+            "items": [{"catalog_id": "CAT-SH-4521", "requested_quantity": 1}],
+        },
+    )
+    assert second_resp.status_code == 201, second_resp.text
+    assert second_resp.json()["vendor_id"] == new_party_id
+
+    parties_final = client.get("/api/business-parties", headers=admin_hdr).json()
+    assert sum(1 for p in parties_final if p["name"] == expected_name) == 1
+
+    # Viewer can read Inward DCs and Outward DCs cleanly
+    assert client.get("/api/inward-dcs", headers=viewer_hdr).status_code == 200
+    assert client.get("/api/outward-dcs", headers=viewer_hdr).status_code == 200
+
+
+def test_inward_dc_free_text_vendor_and_optional_eway():
+    """Verify Inward DC creation without E-Way Bill Number and with Supplying Vendor free-text/reuse."""
+    tokens = get_tokens()
+    admin_hdr = {"Authorization": f"Bearer {tokens['admin']}"}
+    staff_hdr = {"Authorization": f"Bearer {tokens['staff']}"}
+    viewer_hdr = {"Authorization": f"Bearer {tokens['viewer']}"}
+
+    # 1. Invalid / blank / XSS vendor names rejected (422)
+    for bad_payload in (
+        {"receiving_location_id": "PLANT-1", "purpose": "No vendor", "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 1}]},
+        {"vendor_name": "   ", "receiving_location_id": "PLANT-1", "purpose": "Blank vendor", "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 1}]},
+        {"vendor_name": "X", "receiving_location_id": "PLANT-1", "purpose": "Too short", "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 1}]},
+        {"vendor_name": "<img onerror=alert(1)>", "receiving_location_id": "PLANT-1", "purpose": "XSS", "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 1}]},
+    ):
+        resp = client.post("/api/inward-dcs", headers=staff_hdr, json=bad_payload)
+        assert resp.status_code == 422, f"Expected 422 for {bad_payload}, got {resp.status_code}: {resp.text}"
+
+    # 2. Existing vendor entered via case/whitespace variant reuses BP-STEELCRAFT without duplicate BusinessParty
+    parties_before = client.get("/api/business-parties", headers=admin_hdr).json()
+    reuse_resp = client.post(
+        "/api/inward-dcs",
+        headers=staff_hdr,
+        json={
+            "vendor_name": "  test   vendor alloys  ",
+            "receiving_location_id": "PLANT-1",
+            "purpose": "Forged Blanks Lot",
+            "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 2}],
+        },
+    )
+    assert reuse_resp.status_code == 201, reuse_resp.text
+    assert reuse_resp.json()["vendor_id"] == "BP-STEELCRAFT"
+    parties_after_reuse = client.get("/api/business-parties", headers=admin_hdr).json()
+    assert len(parties_after_reuse) == len(parties_before)
+
+    # 3. Brand-new vendor without eway_bill_number creates one vendor BusinessParty and associates its ID
+    new_vendor = f"  Bajaj   Forge {datetime.datetime.utcnow().strftime('%H%M%S')}  "
+    expected_vendor_name = " ".join(new_vendor.split())
+    created_resp = client.post(
+        "/api/inward-dcs",
+        headers=staff_hdr,
+        json={
+            "vendor_name": new_vendor,
+            "receiving_location_id": "PLANT-1",
+            "purpose": "Incoming Raw Billets",
+            "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 3}],
+        },
+    )
+    assert created_resp.status_code == 201, created_resp.text
+    created = created_resp.json()
+    assert created["vendor_name"] == expected_vendor_name
+    vendor_id = created["vendor_id"]
+
+    # Retrieve detail & list endpoints (including Viewer read)
+    detail_resp = client.get(f"/api/inward-dcs/{created['id']}", headers=viewer_hdr)
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["vendor_name"] == expected_vendor_name
+    assert detail_resp.json()["vendor_id"] == vendor_id
+    assert detail_resp.json()["eway_bill_number"] is None
+
+    # 4. Re-submitting same vendor with different letter casing reuses exact same vendor_id
+    repeat_resp = client.post(
+        "/api/inward-dcs",
+        headers=admin_hdr,
+        json={
+            "vendor_name": expected_vendor_name.lower(),
+            "receiving_location_id": "PLANT-1",
+            "purpose": "Second Delivery",
+            "items": [{"catalog_id": "CAT-SH-4521", "expected_quantity": 1}],
+        },
+    )
+    assert repeat_resp.status_code == 201, repeat_resp.text
+    assert repeat_resp.json()["vendor_id"] == vendor_id
+
+    parties_final = client.get("/api/business-parties", headers=admin_hdr).json()
+    assert sum(1 for p in parties_final if p["name"] == expected_vendor_name) == 1
+    created_party = next(p for p in parties_final if p["id"] == vendor_id)
+    assert created_party["type"] == "vendor"

@@ -259,7 +259,7 @@ export const Shipments: React.FC = () => {
         size="lg"
       >
         <form onSubmit={handleCreateShipment} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Select
               label="Origin Facility (From)"
               value={formData.from_location}

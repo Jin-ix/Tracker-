@@ -9,7 +9,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SAFE_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 DC_NUMBER = r"^[A-Za-z0-9][A-Za-z0-9/_\-.# ]{0,49}$"
@@ -711,7 +711,8 @@ class InwardDCItemOut(BaseModel):
 class InwardDCCreate(StrictModel):
     dc_number: Optional[str] = Field(default=None, pattern=DC_NUMBER)
     client_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
-    vendor_id: str = Field(pattern=SAFE_ID)
+    vendor_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    vendor_name: Optional[str] = Field(default=None, max_length=150)
     receiving_location_id: str = Field(pattern=SAFE_ID)
     received_date: Optional[datetime] = None
     purpose: Optional[str] = Field(default=None, max_length=200)
@@ -721,6 +722,17 @@ class InwardDCCreate(StrictModel):
     eway_bill_number: Optional[str] = Field(default=None, max_length=50)
     remarks: Optional[str] = Field(default=None, max_length=500)
     items: List[InwardDCItemCreate] = Field(default_factory=list, max_length=LIST_MAX)
+
+    @field_validator("vendor_name", mode="before")
+    @classmethod
+    def _clean_vendor_name(cls, value):
+        return _normalize_party_name(value, "Supplying vendor")
+
+    @model_validator(mode="after")
+    def _require_vendor(self):
+        if not self.vendor_id and not self.vendor_name:
+            raise ValueError("Supplying vendor is required.")
+        return self
 
 class InwardDCOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -781,11 +793,25 @@ class OutwardDCItemOut(BaseModel):
     catalog: Optional[PartCatalogOut] = None
     allocations: List[OutwardUnitAllocationOut] = Field(default_factory=list)
 
+def _normalize_party_name(value, label: str) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = re.sub(r"\s+", " ", str(value).strip())
+    if not cleaned:
+        return None
+    if len(cleaned) < 2:
+        raise ValueError(f"{label} name must be at least 2 characters.")
+    if re.search(r"[<>]", cleaned) or any(ord(ch) < 32 for ch in cleaned):
+        raise ValueError(f"{label} name contains invalid characters.")
+    return cleaned
+
+
 class OutwardDCCreate(StrictModel):
     dc_number: Optional[str] = Field(default=None, pattern=DC_NUMBER)
     client_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
-    vendor_id: str = Field(pattern=SAFE_ID)
-    from_location_id: str = Field(pattern=SAFE_ID)
+    vendor_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
+    destination_party_name: Optional[str] = Field(default=None, max_length=150)
+    from_location_id: Optional[str] = Field(default=None, pattern=SAFE_ID)
     dispatch_date: Optional[datetime] = None
     expected_return_date: Optional[datetime] = None
     purpose: Optional[str] = Field(default=None, max_length=200)
@@ -796,6 +822,17 @@ class OutwardDCCreate(StrictModel):
     eway_bill_number: Optional[str] = Field(default=None, max_length=50)
     remarks: Optional[str] = Field(default=None, max_length=500)
     items: List[OutwardDCItemCreate] = Field(default_factory=list, max_length=LIST_MAX)
+
+    @field_validator("destination_party_name", mode="before")
+    @classmethod
+    def _clean_destination_party(cls, value):
+        return _normalize_party_name(value, "Destination party")
+
+    @model_validator(mode="after")
+    def _require_destination_party(self):
+        if not self.vendor_id and not self.destination_party_name:
+            raise ValueError("Destination party is required.")
+        return self
 
 class OutwardDCOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)

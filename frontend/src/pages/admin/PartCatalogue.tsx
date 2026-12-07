@@ -338,8 +338,8 @@ export const PartCatalogue: React.FC = () => {
         )}
 
         <form onSubmit={handleSave} className="space-y-3.5">
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Part Number *</label>
               <input
                 type="text"
@@ -377,7 +377,7 @@ export const PartCatalogue: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Material Spec *</label>
               <input

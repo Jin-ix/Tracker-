@@ -43,6 +43,7 @@ interface DataTableProps<T> {
   defaultPageSize?: number;
   onRowClick?: (row: T) => void;
   rowClassName?: (row: T) => string;
+  renderMobileCard?: (row: T, index: number) => React.ReactNode;
   title?: string;
   subtitle?: string;
 }
@@ -67,6 +68,7 @@ export function DataTable<T>({
   defaultPageSize = 10,
   onRowClick,
   rowClassName,
+  renderMobileCard,
   title,
   subtitle,
 }: DataTableProps<T>) {
@@ -189,7 +191,7 @@ export function DataTable<T>({
 
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
             {searchableKeys || onExternalSearchChange ? (
-              <div className="relative flex-1 max-w-md">
+              <div className="relative flex-1 md:max-w-md w-full">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
@@ -197,17 +199,53 @@ export function DataTable<T>({
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder={searchPlaceholder}
                   aria-label={searchPlaceholder}
-                  className="input pl-8 py-1.5 h-8 text-xs"
+                  className="input pl-8 py-1.5 md:h-8 text-xs"
                 />
               </div>
             ) : (
-              <div />
+              <div className="hidden md:block" />
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
               {toolbarFilters}
 
-              <div className="relative">
+              {/* Mobile sort control for card layout */}
+              {columns.some((c) => c.sortable) && (
+                <div className="flex md:hidden items-center gap-1.5 flex-1 min-w-[160px]">
+                  <select
+                    aria-label="Sort records by"
+                    value={sortKey || ''}
+                    onChange={(e) => {
+                      const nextKey = e.target.value || null;
+                      setSortKey(nextKey);
+                      setSortDir('asc');
+                      setPage(1);
+                    }}
+                    className="input py-1 text-xs flex-1"
+                  >
+                    <option value="">Default Order</option>
+                    {columns
+                      .filter((c) => c.sortable)
+                      .map((c) => (
+                        <option key={c.key} value={c.key}>
+                          Sort: {c.header}
+                        </option>
+                      ))}
+                  </select>
+                  {sortKey && (
+                    <button
+                      type="button"
+                      onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                      aria-label={`Sort direction ${sortDir === 'asc' ? 'ascending' : 'descending'}`}
+                      className="btn btn-sm btn-secondary shrink-0"
+                    >
+                      {sortDir === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="relative hidden md:block">
                 <button
                   type="button"
                   onClick={() => setShowColMenu((v) => !v)}
@@ -215,7 +253,7 @@ export function DataTable<T>({
                   title="Toggle visible columns"
                 >
                   <Columns className="w-3.5 h-3.5 text-[#64748B] dark:text-slate-400" />
-                  <span className="hidden sm:inline">Columns</span>
+                  <span>Columns</span>
                 </button>
                 {showColMenu && (
                   <>
@@ -252,11 +290,11 @@ export function DataTable<T>({
                 <button
                   type="button"
                   onClick={handleDefaultCsvExport}
-                  className="btn btn-sm btn-secondary text-[11px] h-8"
+                  className="btn btn-sm btn-secondary text-[11px] md:h-8"
                   title="Export filtered rows to CSV"
                 >
                   <Download className="w-3.5 h-3.5 text-[#64748B] dark:text-slate-400" />
-                  <span className="hidden sm:inline">Export CSV</span>
+                  <span>Export CSV</span>
                 </button>
               )}
             </div>
@@ -264,7 +302,81 @@ export function DataTable<T>({
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      {/* Responsive Mobile Card View (< md) */}
+      <div className="md:hidden divide-y divide-[#E2E8F0] dark:divide-[#24344D]">
+        {loading ? (
+          <div className="p-4 space-y-3" aria-label={loadingText}>
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div key={`m-skel-${idx}`} className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] space-y-2">
+                <div className="skeleton h-4 w-2/3" />
+                <div className="skeleton h-3.5 w-1/2" />
+                <div className="skeleton h-3.5 w-full" />
+              </div>
+            ))}
+          </div>
+        ) : pagedData.length === 0 ? (
+          <div className="py-12 px-4 text-center">
+            <div className="flex flex-col items-center justify-center text-[#64748B] dark:text-slate-400">
+              <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-center mb-2.5">
+                <Inbox className="w-5 h-5 text-slate-400" />
+              </div>
+              <p className="text-xs font-semibold text-[#172033] dark:text-slate-200">{emptyTitle}</p>
+              <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">{emptyDescription}</p>
+            </div>
+          </div>
+        ) : (
+          pagedData.map((row, idx) => {
+            if (renderMobileCard) {
+              return (
+                <div
+                  key={rowKey(row, startIdx + idx)}
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  className={`p-3.5 ${onRowClick ? 'cursor-pointer active:bg-slate-50 dark:active:bg-[#17243A]/70' : ''} ${
+                    rowClassName ? rowClassName(row) : ''
+                  }`}
+                >
+                  {renderMobileCard(row, startIdx + idx)}
+                </div>
+              );
+            }
+
+            const dataCols = activeColumns.filter((c) => c.key !== 'actions' && c.key !== 'action');
+            const actionCols = activeColumns.filter((c) => c.key === 'actions' || c.key === 'action');
+            return (
+              <div
+                key={rowKey(row, startIdx + idx)}
+                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                className={`p-3.5 space-y-2.5 ${onRowClick ? 'cursor-pointer active:bg-slate-50 dark:active:bg-[#17243A]/70' : ''} ${
+                  rowClassName ? rowClassName(row) : ''
+                }`}
+              >
+                <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2.5 text-xs">
+                  {dataCols.map((col, colIdx) => (
+                    <div key={col.key} className={`min-w-0 ${colIdx === 0 ? 'min-[400px]:col-span-2' : ''}`}>
+                      <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400 mb-0.5">
+                        {col.header}
+                      </span>
+                      <div className="text-[#172033] dark:text-slate-100 break-words [&>*]:text-left">
+                        {col.render(row)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {actionCols.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-[#1E2E47] flex flex-wrap items-center justify-end gap-2">
+                    {actionCols.map((col) => (
+                      <React.Fragment key={col.key}>{col.render(row)}</React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Table View (>= md) */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="data-table">
           <thead>
             <tr>
@@ -366,8 +478,8 @@ export function DataTable<T>({
       </div>
 
       {!loading && totalRows > 0 && (
-        <div className="px-4 py-2.5 border-t border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#64748B] dark:text-slate-400">
-          <div className="flex items-center gap-3">
+        <div className="px-3.5 sm:px-4 py-3 sm:py-2.5 border-t border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
+          <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2.5">
             <span className="tabular-nums">
               Showing <strong className="text-[#172033] dark:text-slate-100">{startIdx + 1}</strong>–
               <strong className="text-[#172033] dark:text-slate-100">{Math.min(startIdx + pageSize, totalRows)}</strong> of{' '}
@@ -380,7 +492,7 @@ export function DataTable<T>({
                 setPage(1);
               }}
               aria-label="Rows per page"
-              className="bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded px-2 py-0.5 text-[11px] text-[#172033] dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              className="bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded px-2 py-1 text-xs md:text-[11px] min-h-[36px] md:min-h-0 text-[#172033] dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
             >
               {pageSizeOptions.map((sz) => (
                 <option key={sz} value={sz}>
@@ -390,15 +502,15 @@ export function DataTable<T>({
             </select>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between sm:justify-end gap-1.5">
             <button
               type="button"
               disabled={safePage <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="p-1 rounded border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] text-[#172033] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1F3150] disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 flex items-center justify-center p-1.5 md:p-1 rounded border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] text-[#172033] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1F3150] disabled:opacity-40 disabled:cursor-not-allowed"
               aria-label="Previous page"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-4 h-4 md:w-3.5 md:h-3.5" />
             </button>
             <span className="px-2.5 font-mono tabular-nums text-[#172033] dark:text-slate-200">
               Page {safePage} / {totalPages}
@@ -407,10 +519,10 @@ export function DataTable<T>({
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="p-1 rounded border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] text-[#172033] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1F3150] disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 flex items-center justify-center p-1.5 md:p-1 rounded border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] text-[#172033] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1F3150] disabled:opacity-40 disabled:cursor-not-allowed"
               aria-label="Next page"
             >
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-4 h-4 md:w-3.5 md:h-3.5" />
             </button>
           </div>
         </div>

@@ -6,6 +6,7 @@ import { ToastProvider } from './context/ToastContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { ErpLayout } from './components/ErpLayout';
+import { ErrorBoundary } from './components/ui';
 
 // Pages
 import { Landing } from './pages/Landing';
@@ -20,7 +21,6 @@ import { LabelGenerator } from './pages/admin/LabelGenerator';
 import { Shipments } from './pages/admin/Shipments';
 import { ShipmentDetail } from './pages/admin/ShipmentDetail';
 import { ScanLogs } from './pages/admin/ScanLogs';
-import { Locations } from './pages/admin/Locations';
 import { UsersPage } from './pages/admin/Users';
 import { AlertsPage } from './pages/admin/Alerts';
 import { Reports } from './pages/admin/Reports';
@@ -62,6 +62,7 @@ export const App: React.FC = () => {
         <RealtimeProvider>
           <ToastProvider>
             <BrowserRouter>
+            <ErrorBoundary fallbackTitle="Application Error">
             <Routes>
               {/* Public routes */}
               <Route path="/" element={<Landing />} />
@@ -130,7 +131,7 @@ export const App: React.FC = () => {
                   <Route path="shipments" element={<Shipments />} />
                   <Route path="shipments/:id" element={<ShipmentDetail />} />
                   <Route path="scan-logs" element={<ScanLogs />} />
-                  <Route path="locations" element={<Locations />} />
+                  <Route path="locations" element={<Navigate to="/admin/inventory" replace />} />
                   <Route path="users" element={<UsersPage />} />
                   <Route path="alerts" element={<AlertsPage />} />
                   <Route path="reports" element={<Reports />} />
@@ -162,6 +163,7 @@ export const App: React.FC = () => {
               {/* Fallback */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </ErrorBoundary>
           </BrowserRouter>
         </ToastProvider>
       </RealtimeProvider>

@@ -353,7 +353,7 @@ export const BusinessParties: React.FC = () => {
         )}
 
         <form onSubmit={handleSave} className="space-y-3.5">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Party Code *</label>
               <input
@@ -393,7 +393,7 @@ export const BusinessParties: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Contact Person</label>
               <input
@@ -417,7 +417,7 @@ export const BusinessParties: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Email</label>
               <input

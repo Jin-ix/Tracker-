@@ -109,21 +109,20 @@ export const ActionInspect: React.FC = () => {
       <form onSubmit={handleSubmit} className="card p-5 space-y-4">
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-2">Quality Verdict *</label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2">
             {(['Passed', 'Rejected', 'Rework'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setResult(r)}
-                className={`py-3 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center justify-center gap-1 border ${
-                  result === r
-                    ? r === 'Passed'
-                      ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
-                      : r === 'Rejected'
+                className={`py-3 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center justify-center gap-1 border ${result === r
+                  ? r === 'Passed'
+                    ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                    : r === 'Rejected'
                       ? 'bg-red-50 border-red-500 text-red-800'
                       : 'bg-amber-50 border-amber-500 text-amber-800'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
               >
                 <span>{r}</span>
                 <span className="text-[10px] font-normal opacity-80">

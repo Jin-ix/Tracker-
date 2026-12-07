@@ -44,7 +44,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       aria-labelledby="confirm-dialog-title"
     >
       <div className="absolute inset-0 bg-[#0B1220]/70 backdrop-blur-[1px]" onClick={!loading ? onClose : undefined} />
-      <div className="relative bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg shadow-2xl max-w-md w-full p-5 slide-up">
+      <div className="relative bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg shadow-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-5 slide-up">
         <div className="flex items-start gap-3">
           <div
             className={`w-9 h-9 rounded-md flex items-center justify-center shrink-0 ${
@@ -66,14 +66,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onClick={onClose}
             disabled={loading}
             aria-label="Close confirmation"
-            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 rounded"
+            className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 rounded"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="mt-5 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={onClose} disabled={loading}>
+        <div className="mt-5 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D] flex flex-wrap-reverse sm:flex-row items-center justify-end gap-2">
+          <Button variant="secondary" size="sm" onClick={onClose} disabled={loading} className="w-full sm:w-auto">
             {cancelLabel}
           </Button>
           <Button
@@ -81,6 +81,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             size="sm"
             onClick={onConfirm}
             loading={loading}
+            className="w-full sm:w-auto"
           >
             {confirmLabel}
           </Button>

@@ -211,7 +211,7 @@ export const ScanHome: React.FC = () => {
       {/* Context Mode Selector */}
       <div className="card p-3.5">
         <span className="label mb-2">Scan Workflow Context</span>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-4 gap-2">
           {([
             { id: 'passport', label: 'Inspect Passport', sub: 'Full UID dossier & actions', icon: QrCode },
             { id: 'dispatch', label: 'Outward Dispatch', sub: 'Guard against double-dispatch', icon: ArrowUpRight },
@@ -247,7 +247,7 @@ export const ScanHome: React.FC = () => {
 
       {/* Main Split: Scanner Left, Recent & Shortcuts Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-7 card p-5 space-y-4">
+        <div className="lg:col-span-7 card p-3.5 sm:p-5 space-y-4">
           {errorMessage && (
             <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs flex items-start gap-2.5 fade-in">
               <AlertOctagon className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />

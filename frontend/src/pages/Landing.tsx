@@ -36,53 +36,53 @@ export const Landing: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#F4F6F8] dark:bg-[#0B1220] text-[#172033] dark:text-slate-100 flex flex-col">
       <header className="bg-[#17243A] dark:bg-[#0D1626] border-b border-slate-800 dark:border-[#24344D]">
-        <div className="max-w-6xl mx-auto px-5 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 bg-[#2563EB] rounded-md flex items-center justify-center">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-5 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 bg-[#2563EB] rounded-md flex items-center justify-center shrink-0">
               <QrCode className="w-4 h-4 text-white" aria-hidden="true" />
             </div>
-            <div className="leading-tight">
-              <span className="font-bold text-white text-sm tracking-tight block">
+            <div className="leading-tight min-w-0">
+              <span className="font-bold text-white text-sm tracking-tight block truncate">
                 Tracker <span className="text-blue-400">ERP</span>
               </span>
-              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              <span className="hidden min-[400px]:block text-[10px] font-mono uppercase tracking-wider text-slate-400 truncate">
                 Mechanical Parts Traceability
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle Light/Dark theme"
-              className="p-2 rounded-md border border-white/15 bg-white/5 text-slate-300 hover:text-white"
+              className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 rounded-md border border-white/15 bg-white/5 text-slate-300 hover:text-white"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
             </button>
             <button
               type="button"
               onClick={() => navigate('/register')}
-              className="btn btn-md border border-white/20 bg-white/5 text-white hover:bg-white/10"
+              className="btn btn-sm sm:btn-md border border-white/20 bg-white/5 text-white hover:bg-white/10"
             >
               <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-              Register
+              <span>Register</span>
             </button>
             <button
               type="button"
               onClick={() => navigate('/login')}
-              className="btn btn-md btn-primary"
+              className="btn btn-sm sm:btn-md btn-primary"
             >
               <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-              Login
+              <span>Login</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl mx-auto w-full px-5 py-10 sm:py-14 space-y-8">
+      <main className="flex-1 max-w-6xl mx-auto w-full px-3.5 sm:px-5 py-7 sm:py-14 space-y-6 sm:space-y-8">
         {/* Primary Authentication Portal */}
-        <section className="card p-6 sm:p-8 grid lg:grid-cols-12 gap-8 items-center">
+        <section className="card p-4 sm:p-8 grid lg:grid-cols-12 gap-6 sm:gap-8 items-center">
           <div className="lg:col-span-7 space-y-4">
             <div className="inline-flex items-center gap-2 bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-400/30 text-[#2563EB] dark:text-blue-300 text-[11px] font-semibold px-2.5 py-1 rounded uppercase tracking-wider">
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />

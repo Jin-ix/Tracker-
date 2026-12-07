@@ -393,19 +393,19 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, title, subtitle, ch
     >
       <div className="absolute inset-0 bg-[#0B1220]/70 backdrop-blur-[1px]" onClick={onClose} />
       <div
-        className={`relative bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg shadow-2xl w-full ${sizeMap[size]} max-h-[90vh] flex flex-col slide-up`}
+        className={`relative bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg shadow-2xl w-full ${sizeMap[size]} max-h-[92dvh] overflow-hidden flex flex-col slide-up`}
       >
         {title && (
-          <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] rounded-t-lg">
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] rounded-t-lg">
             <div className="min-w-0 pr-2">
               <h3 className="font-bold text-[#172033] dark:text-white text-sm truncate">{title}</h3>
-              {subtitle && <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">{subtitle}</p>}
+              {subtitle && <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5 line-clamp-2">{subtitle}</p>}
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close modal"
-              className="p-1.5 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -413,7 +413,7 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, title, subtitle, ch
         )}
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 text-[#172033] dark:text-slate-200">{children}</div>
         {footer && (
-          <div className="px-4 sm:px-5 py-3 border-t border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] rounded-b-lg flex items-center justify-end gap-2">
+          <div className="px-4 sm:px-5 py-3 border-t border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] rounded-b-lg flex flex-wrap-reverse sm:flex-row items-center justify-end gap-2">
             {footer}
           </div>
         )}
@@ -460,7 +460,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, badge, 
       </div>
       {subtitle && <p className="page-subtitle">{subtitle}</p>}
     </div>
-    {action && <div className="flex flex-wrap items-center gap-2 shrink-0">{action}</div>}
+    {action && <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto justify-start sm:justify-end">{action}</div>}
   </div>
 );
 
@@ -520,12 +520,12 @@ interface SectionProps {
 }
 export const Section: React.FC<SectionProps> = ({ title, subtitle, action, children, className = '' }) => (
   <section className={`card ${className}`}>
-    <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] rounded-t-lg">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] rounded-t-lg">
       <div className="min-w-0">
         <h2 className="font-bold text-[#172033] dark:text-white text-xs uppercase tracking-wider">{title}</h2>
         {subtitle && <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">{subtitle}</p>}
       </div>
-      {action}
+      {action && <div className="shrink-0 max-w-full overflow-x-auto">{action}</div>}
     </div>
     {children}
   </section>
@@ -548,3 +548,5 @@ export const Tooltip: React.FC<TooltipProps> = ({ content, children }) => (
 export { DataTable } from './DataTable';
 export type { DataTableColumn } from './DataTable';
 export { ConfirmDialog } from './ConfirmDialog';
+export { ErrorBoundary } from './ErrorBoundary';
+export { PartyCombobox, findExactParty, normalizePartyText } from './PartyCombobox';

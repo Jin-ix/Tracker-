@@ -241,9 +241,9 @@ export const ShipmentDetail: React.FC = () => {
 
       {/* Itemised Parts Table */}
       <div className="card overflow-hidden">
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+        <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-[#24344D] flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Manifest Line Items</h2>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">Manifest Line Items</h2>
             <p className="text-xs text-slate-400 mt-0.5">Component breakdown and individual reconciliation</p>
           </div>
           <span className="badge badge-slate font-bold text-xs">
@@ -251,7 +251,45 @@ export const ShipmentDetail: React.FC = () => {
           </span>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-[#24344D]">
+          {s.items?.map((item: any) => (
+            <div key={item.id} className="p-3.5 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-mono font-bold text-blue-600">{item.part_id}</div>
+                  <div className="font-bold text-slate-900 dark:text-white">{item.part_name}</div>
+                  <div className="text-[11px] font-mono text-slate-400">{item.part_number}</div>
+                </div>
+                <span className="badge badge-slate text-[10px] font-semibold shrink-0">{item.current_part_status}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 dark:bg-[#17243A] p-2 rounded">
+                <div>
+                  <span className="text-slate-400 block">Sent / Rec</span>
+                  <span className="font-mono font-bold">{item.quantity_sent} / {item.quantity_received}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Lot / SN</span>
+                  <span className="font-mono truncate block">{item.lot || '—'} / {item.serial || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Condition</span>
+                  <span className={`badge text-[10px] font-bold ${
+                    item.condition === 'OK' ? 'badge-green' : item.condition === 'Damaged' ? 'badge-red' : 'badge-amber'
+                  }`}>{item.condition}</span>
+                </div>
+              </div>
+              <Link
+                to={`/admin/parts/${item.part_id}`}
+                className="btn btn-sm btn-secondary w-full justify-center"
+              >
+                <span>Record</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>

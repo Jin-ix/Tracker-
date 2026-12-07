@@ -353,8 +353,8 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="label">Inward DC Reference</label>
-              <div className="flex gap-2">
-                <select value={inwardDcId} onChange={(e) => setInwardDcId(e.target.value)} className="input h-9 flex-1">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select value={inwardDcId} onChange={(e) => setInwardDcId(e.target.value)} className="input md:h-9 flex-1">
                   <option value="">New / Optional DC Ref</option>
                   {inwardDcs.map((dc) => (
                     <option key={dc.id} value={dc.id}>
@@ -367,7 +367,7 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
                     placeholder="e.g. IN/26-27/0099"
                     value={inwardDcNumber}
                     onChange={(e) => setInwardDcNumber(e.target.value)}
-                    className="input h-9 w-36 font-mono"
+                    className="input md:h-9 w-full sm:w-36 font-mono"
                   />
                 )}
               </div>
@@ -402,33 +402,33 @@ export const PartRegisterModal: React.FC<PartRegisterModalProps> = ({
             </div>
           </div>
 
-          <div className="p-3 bg-[#F8FAFC] dark:bg-[#17243A] border border-dashed border-slate-300 rounded-xl flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="p-3 bg-[#F8FAFC] dark:bg-[#17243A] border border-dashed border-slate-300 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               {photoPreview ? (
-                <img src={photoPreview} alt="Preview" className="w-11 h-11 rounded-lg object-cover border border-[#E2E8F0] dark:border-[#24344D]" />
+                <img src={photoPreview} alt="Preview" className="w-11 h-11 rounded-lg object-cover border border-[#E2E8F0] dark:border-[#24344D] shrink-0" />
               ) : (
-                <div className="w-11 h-11 rounded-lg bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-center text-slate-400">
+                <div className="w-11 h-11 rounded-lg bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] flex items-center justify-center text-slate-400 shrink-0">
                   <Camera className="w-5 h-5" />
                 </div>
               )}
-              <div>
+              <div className="min-w-0">
                 <span className="text-xs font-semibold text-[#172033] dark:text-slate-100 block">Part Photograph</span>
-                <span className="text-[11px] text-[#64748B] dark:text-slate-400">{photoFile ? photoFile.name : 'Capture or attach industrial photo (optional)'}</span>
+                <span className="text-[11px] text-[#64748B] dark:text-slate-400 truncate block">{photoFile ? photoFile.name : 'Capture or attach industrial photo (optional)'}</span>
               </div>
             </div>
-            <label className="btn btn-sm btn-secondary cursor-pointer">
+            <label className="btn btn-sm btn-secondary cursor-pointer w-full sm:w-auto justify-center min-h-[44px] sm:min-h-0">
               <Upload className="w-3.5 h-3.5" />
               <span>Choose Photo</span>
               <input type="file" accept="image/*" onChange={handlePhotoChange} className="hidden" />
             </label>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-[#1E2E47]">
-            <Button variant="secondary" type="button" onClick={onClose}>
+          <div className="flex flex-wrap-reverse sm:flex-row items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-[#1E2E47]">
+            <Button variant="secondary" type="button" onClick={onClose} className="w-full sm:w-auto">
               Cancel
             </Button>
-            <Button variant="primary" type="submit" loading={submitting}>
-              Register Part & Generate QR
+            <Button variant="primary" type="submit" loading={submitting} className="w-full sm:w-auto">
+              Register Part &amp; Generate QR
             </Button>
           </div>
         </form>

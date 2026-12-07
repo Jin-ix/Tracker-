@@ -110,7 +110,7 @@ export const StaffDashboard: React.FC = () => {
 
       {/* UID Lookup & Direct Operational Actions */}
       <div className="card p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <form onSubmit={handleUidLookup} className="flex-1 max-w-lg flex items-center gap-2">
+        <form onSubmit={handleUidLookup} className="w-full lg:flex-1 lg:max-w-lg flex flex-col min-[400px]:flex-row items-stretch min-[400px]:items-center gap-2">
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
             <input
@@ -119,15 +119,15 @@ export const StaffDashboard: React.FC = () => {
               onChange={(e) => setSearchUid(e.target.value)}
               aria-label="Enter Part UID for Digital Passport lookup"
               placeholder="Scan or type Part UID (e.g. PRT-2026-000001)..."
-              className="input pl-8 font-mono text-xs h-9"
+              className="input pl-8 font-mono text-xs md:h-9"
             />
           </div>
-          <Button type="submit" variant="primary" size="md" rightIcon={<ChevronRight className="w-3.5 h-3.5" />}>
+          <Button type="submit" variant="primary" size="md" rightIcon={<ChevronRight className="w-3.5 h-3.5" />} className="w-full min-[400px]:w-auto">
             Open Passport
           </Button>
         </form>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <Button variant="success" size="md" onClick={() => navigate('/operations/inward?new=1')} leftIcon={<ArrowDownLeft className="w-3.5 h-3.5" />}>
             Receive Parts
           </Button>
@@ -140,7 +140,7 @@ export const StaffDashboard: React.FC = () => {
           <Button variant="secondary" size="md" onClick={() => navigate('/operations/parts')} leftIcon={<Box className="w-3.5 h-3.5" />}>
             UID Registry
           </Button>
-          <Button variant="secondary" size="md" onClick={() => navigate('/operations/labels')} leftIcon={<Printer className="w-3.5 h-3.5" />}>
+          <Button variant="secondary" size="md" onClick={() => navigate('/operations/labels')} leftIcon={<Printer className="w-3.5 h-3.5" />} className="col-span-2 sm:col-span-1">
             Labels
           </Button>
         </div>
@@ -150,7 +150,7 @@ export const StaffDashboard: React.FC = () => {
       {loading && !stockSummary ? (
         <KpiSkeletonGrid count={4} />
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-3">
           <KpiCard label="Total Tracked Units" value={stockSummary?.total_units || 0} color="navy" icon={<Boxes className="w-4 h-4" />} />
           <KpiCard label="Available / In Stock" value={availableCount} color="green" icon={<CheckCircle2 className="w-4 h-4" />} />
           <KpiCard label="Dispatched / In Transit" value={inTransitCount} color="blue" icon={<Truck className="w-4 h-4" />} />
@@ -180,9 +180,9 @@ export const StaffDashboard: React.FC = () => {
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-[#1E2E47]">
               {openInwardDcs.map((dc) => (
-                <div key={dc.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+                <div key={dc.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-bold text-[#172033] dark:text-white">{dc.dc_number}</span>
                       <StatusBadge status={dc.status} />
                     </div>
@@ -190,7 +190,7 @@ export const StaffDashboard: React.FC = () => {
                       {dc.vendor_name || dc.vendor_id} · {dc.purpose}
                     </p>
                   </div>
-                  <Button variant="secondary" size="sm" onClick={() => navigate('/operations/inward')}>
+                  <Button variant="secondary" size="sm" onClick={() => navigate('/operations/inward')} className="self-start sm:self-auto shrink-0">
                     Receive
                   </Button>
                 </div>
@@ -219,9 +219,9 @@ export const StaffDashboard: React.FC = () => {
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-[#1E2E47]">
               {openOutwardDcs.map((dc) => (
-                <div key={dc.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+                <div key={dc.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-bold text-[#172033] dark:text-white">{dc.dc_number}</span>
                       <StatusBadge status={dc.status} />
                     </div>
@@ -229,7 +229,7 @@ export const StaffDashboard: React.FC = () => {
                       {dc.vendor_name || dc.vendor_id} · {dc.purpose}
                     </p>
                   </div>
-                  <Button variant="secondary" size="sm" onClick={() => navigate('/operations/outward')}>
+                  <Button variant="secondary" size="sm" onClick={() => navigate('/operations/outward')} className="self-start sm:self-auto shrink-0">
                     Dispatch
                   </Button>
                 </div>
@@ -257,7 +257,7 @@ export const StaffDashboard: React.FC = () => {
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-[#1E2E47]">
             {recentMovements.map((m: any) => (
-              <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+              <div key={m.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="badge badge-navy font-mono text-[10px] uppercase">{m.movement_type}</span>
@@ -271,7 +271,7 @@ export const StaffDashboard: React.FC = () => {
                   </div>
                   <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">{m.notes}</p>
                 </div>
-                <div className="text-right shrink-0">
+                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
                   <div className="text-[10px] font-mono text-[#64748B] dark:text-slate-400">
                     {String(m.timestamp || '').slice(0, 19).replace('T', ' ')}
                   </div>

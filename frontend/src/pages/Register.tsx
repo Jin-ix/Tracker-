@@ -155,35 +155,35 @@ export const Register: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#F4F6F8] dark:bg-[#0B1220] text-[#172033] dark:text-slate-100 flex flex-col">
       <header className="bg-[#17243A] dark:bg-[#0D1626] border-b border-slate-800 dark:border-[#24344D]">
-        <div className="max-w-5xl mx-auto px-5 h-14 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5">
-            <div className="w-8 h-8 bg-[#2563EB] rounded-md flex items-center justify-center">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-5 h-14 flex items-center justify-between gap-2">
+          <Link to="/" className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 bg-[#2563EB] rounded-md flex items-center justify-center shrink-0">
               <QrCode className="w-4 h-4 text-white" aria-hidden="true" />
             </div>
-            <div className="leading-tight">
-              <span className="font-bold text-white text-sm tracking-tight block">
+            <div className="leading-tight min-w-0">
+              <span className="font-bold text-white text-sm tracking-tight block truncate">
                 Tracker <span className="text-blue-400">ERP</span>
               </span>
-              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Direct Registration</span>
+              <span className="hidden min-[380px]:block text-[10px] font-mono uppercase tracking-wider text-slate-400 truncate">Direct Registration</span>
             </div>
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle Light/Dark theme"
-              className="p-2 rounded-md border border-white/15 bg-white/5 text-slate-300 hover:text-white"
+              className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 rounded-md border border-white/15 bg-white/5 text-slate-300 hover:text-white"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
             </button>
-            <Link to="/login" className="btn btn-md btn-primary">
+            <Link to="/login" className="btn btn-sm sm:btn-md btn-primary">
               Sign In
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-4xl w-full mx-auto px-5 py-8 space-y-6">
+      <main className="flex-1 max-w-4xl w-full mx-auto px-3.5 sm:px-5 py-6 sm:py-8 space-y-5 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <Link to="/" className="inline-flex items-center gap-1 text-xs text-[#64748B] dark:text-slate-400 hover:text-[#2563EB] mb-1.5">
@@ -297,7 +297,7 @@ export const Register: React.FC = () => {
                       />
                     ))}
                   </div>
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 pt-1">
+                  <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-x-3 gap-y-0.5 pt-1">
                     {strength.checks.map((c) => (
                       <span
                         key={c.label}
@@ -455,7 +455,7 @@ export const Register: React.FC = () => {
                   Sign in here
                 </Link>
               </p>
-              <button type="submit" disabled={submitting} className="btn btn-lg btn-primary">
+              <button type="submit" disabled={submitting} className="btn btn-lg btn-primary w-full sm:w-auto">
                 {submitting ? 'Creating Account...' : 'Create Account'}
               </button>
             </div>

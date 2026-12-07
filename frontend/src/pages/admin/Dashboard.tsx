@@ -181,7 +181,7 @@ export const Dashboard: React.FC = () => {
 
       {/* Quick Actions & UID Jump Bar */}
       <div className="card p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           {!isViewer && (
             <>
               <Button variant="success" size="sm" onClick={() => navigate('/operations/inward?new=1')} leftIcon={<ArrowDownLeft className="w-3.5 h-3.5" />}>
@@ -205,7 +205,7 @@ export const Dashboard: React.FC = () => {
             e.preventDefault();
             if (uidJump.trim()) navigate(`/parts/${encodeURIComponent(uidJump.trim().toUpperCase())}`);
           }}
-          className="flex items-center gap-2 w-full lg:w-80"
+          className="flex flex-col min-[380px]:flex-row items-stretch min-[380px]:items-center gap-2 w-full lg:w-80"
         >
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
@@ -215,17 +215,17 @@ export const Dashboard: React.FC = () => {
               onChange={(e) => setUidJump(e.target.value)}
               placeholder="Jump to UID passport..."
               aria-label="Search UID"
-              className="input pl-8 h-8 font-mono text-xs"
+              className="input pl-8 md:h-8 font-mono text-xs"
             />
           </div>
-          <Button type="submit" variant="secondary" size="sm">
+          <Button type="submit" variant="secondary" size="sm" className="w-full min-[380px]:w-auto">
             Lookup
           </Button>
         </form>
       </div>
 
       {/* Top Overview KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <KpiCard
           label="Total Individual Parts"
           value={totals.all_parts || 0}
@@ -303,12 +303,12 @@ export const Dashboard: React.FC = () => {
           subtitle="Daily receipts and dispatches over time"
           className="lg:col-span-2"
         >
-          <div className="p-4 h-60 w-full">
+          <div className="p-3 sm:p-4 h-52 sm:h-60 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={movementTrends} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <BarChart data={movementTrends} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
-                <XAxis dataKey="date" tick={{ fontSize: 11, fill: axisTick }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: axisTick }} axisLine={false} tickLine={false} allowDecimals={false} />
+                <XAxis dataKey="date" tick={{ fontSize: 10, fill: axisTick }} interval="preserveStartEnd" minTickGap={14} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 10, fill: axisTick }} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: '#17243A',
@@ -448,7 +448,7 @@ export const Dashboard: React.FC = () => {
           subtitle="Open challans awaiting action or overdue returns"
           className="lg:col-span-2"
           action={
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0B1220] border border-[#E2E8F0] dark:border-[#24344D] p-0.5 rounded-md text-[11px]">
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0B1220] border border-[#E2E8F0] dark:border-[#24344D] p-0.5 rounded-md text-[11px] overflow-x-auto max-w-full">
               {[
                 { key: 'inward', label: `Inward (${pending.open_inward_dcs?.length || 0})` },
                 { key: 'outward', label: `Outward (${pending.open_outward_dcs?.length || 0})` },
@@ -458,7 +458,7 @@ export const Dashboard: React.FC = () => {
                   key={t.key}
                   type="button"
                   onClick={() => setPendingTab(t.key as any)}
-                  className={`px-2.5 py-1 rounded font-semibold transition ${
+                  className={`px-2.5 py-1.5 sm:py-1 rounded font-semibold transition whitespace-nowrap ${
                     pendingTab === t.key
                       ? `bg-white dark:bg-[#17243A] shadow-sm ${t.danger ? 'text-[#DC2626] dark:text-red-400' : 'text-[#172033] dark:text-white'}`
                       : 'text-[#64748B] dark:text-slate-400 hover:text-[#172033] dark:hover:text-white'
@@ -479,18 +479,18 @@ export const Dashboard: React.FC = () => {
                 </div>
               ) : (
                 pending.open_inward_dcs.map((dc: any) => (
-                  <div key={dc.id} className="px-4 py-2.5 flex items-center justify-between text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
-                    <div>
-                      <div className="flex items-center gap-2">
+                  <div key={dc.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono font-bold text-[#172033] dark:text-white">{dc.dc_number}</span>
                         <StatusBadge status={dc.status} />
                       </div>
-                      <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">
                         From {dc.vendor_name} → <span className="font-mono">{dc.location_id}</span>
                       </p>
                     </div>
                     {!isViewer && (
-                      <Button variant="secondary" size="sm" onClick={() => navigate('/operations/inward')}>
+                      <Button variant="secondary" size="sm" onClick={() => navigate('/operations/inward')} className="self-start sm:self-auto shrink-0">
                         Open
                       </Button>
                     )}
@@ -506,18 +506,18 @@ export const Dashboard: React.FC = () => {
                 </div>
               ) : (
                 pending.open_outward_dcs.map((dc: any) => (
-                  <div key={dc.id} className="px-4 py-2.5 flex items-center justify-between text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
-                    <div>
-                      <div className="flex items-center gap-2">
+                  <div key={dc.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono font-bold text-[#172033] dark:text-white">{dc.dc_number}</span>
                         <StatusBadge status={dc.status} />
                       </div>
-                      <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">
                         <span className="font-mono">{dc.location_id}</span> → {dc.vendor_name}
                       </p>
                     </div>
                     {!isViewer && (
-                      <Button variant="secondary" size="sm" onClick={() => navigate('/operations/outward')}>
+                      <Button variant="secondary" size="sm" onClick={() => navigate('/operations/outward')} className="self-start sm:self-auto shrink-0">
                         Allocate
                       </Button>
                     )}
@@ -533,9 +533,9 @@ export const Dashboard: React.FC = () => {
                 </div>
               ) : (
                 pending.overdue_returns.map((dc: any) => (
-                  <div key={dc.id} className="px-4 py-2.5 flex items-center justify-between text-xs hover:bg-red-50/40 dark:hover:bg-red-500/10">
-                    <div>
-                      <div className="flex items-center gap-2">
+                  <div key={dc.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-red-50/40 dark:hover:bg-red-500/10">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono font-bold text-[#DC2626] dark:text-red-400">{dc.dc_number}</span>
                         <StatusBadge status={dc.status} />
                       </div>
@@ -544,7 +544,7 @@ export const Dashboard: React.FC = () => {
                       </p>
                     </div>
                     {!isViewer && (
-                      <Button variant="secondary" size="sm" onClick={() => navigate('/operations/outward')}>
+                      <Button variant="secondary" size="sm" onClick={() => navigate('/operations/outward')} className="self-start sm:self-auto shrink-0">
                         Track
                       </Button>
                     )}
@@ -618,7 +618,7 @@ export const Dashboard: React.FC = () => {
               <div className="py-10 text-center text-xs text-[#64748B] dark:text-slate-400">No recent movements recorded.</div>
             ) : (
               recentMovements.map((m: any) => (
-                <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
+                <div key={m.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-[#17243A]/60">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="badge badge-navy font-mono text-[10px] uppercase">{m.movement_type}</span>
@@ -635,9 +635,9 @@ export const Dashboard: React.FC = () => {
                       {m.from_location || '—'} → <strong className="text-[#172033] dark:text-slate-200">{m.to_location || '—'}</strong> · {m.performed_by}
                     </p>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
                     <StatusBadge status={m.after_status} dot={false} />
-                    <div className="text-[10px] font-mono text-[#64748B] dark:text-slate-400 mt-1">{m.timestamp}</div>
+                    <div className="text-[10px] font-mono text-[#64748B] dark:text-slate-400 sm:mt-1">{m.timestamp}</div>
                   </div>
                 </div>
               ))

@@ -92,18 +92,18 @@ export const MovementTimeline: React.FC<MovementTimelineProps> = ({
   return (
     <div className="space-y-4">
       {showControls && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-          <div className="flex flex-wrap items-center gap-2 flex-1">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-[#24344D]">
+          <div className="flex flex-col min-[420px]:flex-row sm:flex-wrap items-stretch min-[420px]:items-center gap-2 flex-1">
             {onSearchChange && (
-              <div className="relative flex-1 min-w-[180px] max-w-xs">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <div className="relative flex-1 min-[420px]:max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={search || ''}
                   onChange={(e) => onSearchChange(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && onSearchSubmit?.()}
                   placeholder="Search DC number, notes, location..."
-                  className="input pl-8 py-1.5 h-8 text-xs"
+                  className="input pl-8 py-1.5 md:h-8 text-xs"
                 />
               </div>
             )}
@@ -112,7 +112,8 @@ export const MovementTimeline: React.FC<MovementTimelineProps> = ({
               <select
                 value={typeFilter || ''}
                 onChange={(e) => onTypeFilterChange(e.target.value)}
-                className="input py-1 h-8 text-xs w-44"
+                aria-label="Filter movement event type"
+                className="input py-1 md:h-8 text-xs w-full min-[420px]:w-44"
               >
                 <option value="">All Lifecycle Events</option>
                 <option value="INWARD">Initial Inward</option>
@@ -130,7 +131,7 @@ export const MovementTimeline: React.FC<MovementTimelineProps> = ({
             <button
               type="button"
               onClick={onToggleSort}
-              className="btn btn-sm btn-secondary text-[11px] h-8"
+              className="btn btn-sm btn-secondary text-[11px] md:h-8 w-full sm:w-auto justify-center"
             >
               <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />
               <span>{sortOrder === 'desc' ? 'Newest First' : 'Oldest First'}</span>

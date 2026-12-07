@@ -133,17 +133,17 @@ export const Login: React.FC = () => {
       </div>
 
       {/* ── RIGHT FORM PANEL ── */}
-      <main className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 relative">
+      <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-10 relative">
         <button
           type="button"
           onClick={toggleTheme}
           aria-label="Toggle Light/Dark theme"
-          className="absolute top-4 right-4 p-2 rounded-md border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] text-[#64748B] dark:text-slate-300 hover:text-[#172033] dark:hover:text-white"
+          className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 min-w-[40px] min-h-[40px] flex items-center justify-center p-2 rounded-md border border-[#E2E8F0] dark:border-[#24344D] bg-white dark:bg-[#111C2E] text-[#64748B] dark:text-slate-300 hover:text-[#172033] dark:hover:text-white"
         >
           {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
         </button>
 
-        <div className="lg:hidden mb-8 flex items-center gap-2.5">
+        <div className="lg:hidden mb-6 mt-6 sm:mt-0 flex items-center gap-2.5">
           <div className="w-9 h-9 bg-[#2563EB] rounded-md flex items-center justify-center">
             <QrCode className="w-5 h-5 text-white" aria-hidden="true" />
           </div>
@@ -155,7 +155,7 @@ export const Login: React.FC = () => {
           </div>
         </div>
 
-        <div className="w-full max-w-sm bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg shadow-card p-6 sm:p-7">
+        <div className="w-full max-w-sm bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D] rounded-lg shadow-card p-5 sm:p-7">
           <div className="mb-5">
             <Link to="/" className="inline-flex items-center gap-1 text-[11px] text-[#64748B] dark:text-slate-400 hover:text-[#2563EB] mb-3">
               <ArrowLeft className="w-3 h-3" aria-hidden="true" />
@@ -221,7 +221,7 @@ export const Login: React.FC = () => {
                   type="button"
                   onClick={() => setShowPw((v) => !v)}
                   aria-label={showPw ? 'Hide password' : 'Show password'}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors rounded"
+                  className="absolute inset-y-0 right-0 px-3 min-w-[44px] flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors rounded"
                 >
                   {showPw ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                 </button>

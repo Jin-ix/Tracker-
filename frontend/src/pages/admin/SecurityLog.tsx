@@ -137,8 +137,32 @@ export const SecurityLogPage: React.FC = () => {
         ) : items.length === 0 ? (
           <div className="p-6 text-xs text-[#64748B]">No security events match these filters.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+          <>
+            <div className="md:hidden divide-y divide-[#E2E8F0] dark:divide-[#24344D]">
+              {items.map((event) => (
+                <div key={event.id} className="p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#172033] dark:text-white">
+                      {EVENT_LABELS[event.event_type] || event.event_type}
+                    </span>
+                    {outcomeBadge(event.outcome)}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#64748B]">
+                    <span className="font-mono">{new Date(event.timestamp).toLocaleString()}</span>
+                    <span>User: <strong className="text-[#172033] dark:text-slate-200">{event.username || '—'}</strong></span>
+                    {event.ip_address && <span className="font-mono">IP: {event.ip_address}</span>}
+                  </div>
+                  {(event.resource_type || event.resource_id || event.detail) && (
+                    <p className="text-[11px] text-[#64748B] dark:text-slate-300 break-words">
+                      {[event.resource_type, event.resource_id].filter(Boolean).join(' ')}
+                      {event.detail ? ` — ${event.detail}` : ''}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-xs">
               <thead className="bg-[#F4F6F8] dark:bg-[#0B1220] text-left">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold text-[#64748B]">Time</th>
@@ -165,9 +189,10 @@ export const SecurityLogPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-[#E2E8F0] dark:border-[#24344D] text-xs text-[#64748B]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E2E8F0] dark:border-[#24344D] text-xs text-[#64748B]">
           <span>
             {total === 0 ? 0 : skip + 1}–{Math.min(skip + limit, total)} of {total}
           </span>

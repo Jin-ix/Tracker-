@@ -9,7 +9,8 @@ import { trackerApi } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
-  PageHeader, DataTable, DataTableColumn, StatusBadge, Button, Modal, ConfirmDialog
+  PageHeader, DataTable, DataTableColumn, StatusBadge, Button, Modal, ConfirmDialog,
+  PartyCombobox, findExactParty, normalizePartyText
 } from '../../components/ui';
 import type { BusinessParty, PartCatalog, Attachment } from '../../types';
 
@@ -36,6 +37,7 @@ export const OutwardOperations: React.FC = () => {
 
   const [dcs, setDcs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [parties, setParties] = useState<BusinessParty[]>([]);
   const [catalogue, setCatalogue] = useState<PartCatalog[]>([]);
 
@@ -48,18 +50,15 @@ export const OutwardOperations: React.FC = () => {
 
   // Create Outward DC Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [createFacility, setCreateFacility] = useState<string>(
-    facilityFilter === 'ALL' ? assignedFacility : facilityFilter
-  );
   const [newDcNumber, setNewDcNumber] = useState('');
   const [newVendorId, setNewVendorId] = useState('');
+  const [destinationPartyInput, setDestinationPartyInput] = useState('');
   const [newClientId, setNewClientId] = useState('');
   const [newPurpose, setNewPurpose] = useState('');
   const [newExpectedReturnDate, setNewExpectedReturnDate] = useState('');
   const [newVehicle, setNewVehicle] = useState('');
   const [newTransporter, setNewTransporter] = useState('');
   const [newDriver, setNewDriver] = useState('');
-  const [newEway, setNewEway] = useState('');
   const [newItems, setNewItems] = useState<any[]>([
     { catalog_id: '', requested_quantity: 1, item_purpose: '', remarks: '' }
   ]);
@@ -97,6 +96,7 @@ export const OutwardOperations: React.FC = () => {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [dcData, partyData, catData] = await Promise.all([
         trackerApi.getOutwardDCs({
@@ -106,16 +106,20 @@ export const OutwardOperations: React.FC = () => {
         trackerApi.getBusinessParties(),
         trackerApi.getPartCatalog()
       ]);
-      setDcs(dcData);
-      setParties(partyData);
-      setCatalogue(catData);
+      const safeDcs = Array.isArray(dcData) ? dcData : [];
+      const safeParties = Array.isArray(partyData) ? partyData : [];
+      const safeCatalog = Array.isArray(catData) ? catData : [];
+      setDcs(safeDcs);
+      setParties(safeParties);
+      setCatalogue(safeCatalog);
 
-      if (partyData.length > 0 && !newVendorId) setNewVendorId(partyData[0].id);
-      if (catData.length > 0 && newItems.length === 1 && !newItems[0].catalog_id) {
-        setNewItems([{ catalog_id: catData[0].id, requested_quantity: 1, item_purpose: '', remarks: '' }]);
+      if (safeCatalog.length > 0 && newItems.length === 1 && !newItems[0].catalog_id) {
+        setNewItems([{ catalog_id: safeCatalog[0].id, requested_quantity: 1, item_purpose: '', remarks: '' }]);
       }
     } catch (err: any) {
-      toast.error(err.message || 'Failed to load outward delivery challans');
+      const msg = err?.message || 'Failed to load outward delivery challans';
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -124,12 +128,6 @@ export const OutwardOperations: React.FC = () => {
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  useEffect(() => {
-    if (parties.length > 0 && !newVendorId) {
-      setNewVendorId(parties[0].id);
-    }
-  }, [parties, newVendorId]);
 
   useEffect(() => {
     if (catalogue.length > 0 && newItems.length > 0 && !newItems[0].catalog_id) {
@@ -191,8 +189,13 @@ export const OutwardOperations: React.FC = () => {
   const handleCreateDC = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
-    if (!newVendorId) {
-      setCreateError('Please select a destination vendor or processing party.');
+    const trimmedParty = normalizePartyText(destinationPartyInput);
+    if (!trimmedParty) {
+      setCreateError('Please enter or select a Destination Party.');
+      return;
+    }
+    if (trimmedParty.length < 2 || /[<>]/.test(trimmedParty)) {
+      setCreateError('Destination Party must be at least 2 valid characters without < or >.');
       return;
     }
     if (!newPurpose.trim()) {
@@ -207,18 +210,19 @@ export const OutwardOperations: React.FC = () => {
 
     setCreateSubmitting(true);
     try {
-      const targetFacility = isAdmin ? createFacility : assignedFacility;
-      const payload = {
+      const matchedParty =
+        (newVendorId ? parties.find((p) => p.id === newVendorId && normalizePartyText(p.name).toLowerCase() === trimmedParty.toLowerCase()) : undefined) ||
+        findExactParty(parties, trimmedParty);
+
+      const payload: Record<string, any> = {
         dc_number: newDcNumber.trim() || undefined,
-        vendor_id: newVendorId,
+        ...(matchedParty ? { vendor_id: matchedParty.id } : { destination_party_name: trimmedParty }),
         client_id: newClientId || undefined,
-        from_location_id: targetFacility,
         purpose: newPurpose.trim(),
         expected_return_date: newExpectedReturnDate ? `${newExpectedReturnDate}T00:00:00` : undefined,
         vehicle_number: newVehicle.trim() || undefined,
         transporter: newTransporter.trim() || undefined,
         driver_name: newDriver.trim() || undefined,
-        eway_bill_number: newEway.trim() || undefined,
         items: validItems.map((i) => ({
           catalog_id: i.catalog_id,
           requested_quantity: Number(i.requested_quantity),
@@ -231,12 +235,13 @@ export const OutwardOperations: React.FC = () => {
       toast.success(`Outward DC ${res.dc_number} created`);
       setShowCreateModal(false);
       setNewDcNumber('');
+      setNewVendorId('');
+      setDestinationPartyInput('');
       setNewPurpose('');
       setNewExpectedReturnDate('');
       setNewVehicle('');
       setNewTransporter('');
       setNewDriver('');
-      setNewEway('');
       setNewItems([{ catalog_id: catalogue[0]?.id || '', requested_quantity: 1, item_purpose: '', remarks: '' }]);
       await loadData();
       await handleOpenDCDetail(res.id);
@@ -328,8 +333,8 @@ export const OutwardOperations: React.FC = () => {
   useEffect(() => {
     if (searchParams.get('new') === '1' && canWrite && !loading) {
       setCreateError(null);
-      setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
-      if (parties.length > 0 && !newVendorId) setNewVendorId(parties[0].id);
+      setNewVendorId('');
+      setDestinationPartyInput('');
       if (catalogue.length > 0 && !newItems[0]?.catalog_id) {
         setNewItems([{ catalog_id: catalogue[0].id, requested_quantity: 1, item_purpose: 'Subcontract Machining', remarks: '' }]);
       }
@@ -489,7 +494,7 @@ export const OutwardOperations: React.FC = () => {
           </span>
         }
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <Button variant="secondary" size="sm" onClick={loadData}>
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -499,10 +504,8 @@ export const OutwardOperations: React.FC = () => {
                 variant="primary"
                 onClick={() => {
                   setCreateError(null);
-                  setCreateFacility(facilityFilter === 'ALL' ? assignedFacility : facilityFilter);
-                  if (parties.length > 0 && (!newVendorId || !parties.some((p) => p.id === newVendorId))) {
-                    setNewVendorId(parties[0].id);
-                  }
+                  setNewVendorId('');
+                  setDestinationPartyInput('');
                   if (catalogue.length > 0 && (!newItems[0]?.catalog_id || !catalogue.some((c) => c.id === newItems[0]?.catalog_id))) {
                     setNewItems([{ catalog_id: catalogue[0].id, requested_quantity: 1, item_purpose: 'Subcontract Machining', remarks: '' }]);
                   }
@@ -517,6 +520,22 @@ export const OutwardOperations: React.FC = () => {
         }
       />
 
+      {loadError && (
+        <div
+          role="alert"
+          className="card p-4 border-l-4 border-l-red-600 flex flex-wrap items-center justify-between gap-3 bg-red-50/70 dark:bg-red-500/10"
+        >
+          <div className="flex items-center gap-2.5 text-xs text-red-800 dark:text-red-300">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#DC2626]" aria-hidden="true" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={loadData}>
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </Button>
+        </div>
+      )}
+
       <DataTable
         data={filteredDcs}
         columns={columns}
@@ -527,14 +546,64 @@ export const OutwardOperations: React.FC = () => {
         exportFilename="outward_delivery_challans"
         emptyTitle="No outward delivery challans found"
         emptyDescription="Create a new outward DC to allocate verified physical units and generate printable challans."
+        renderMobileCard={(dc) => {
+          const requested = dc.total_requested || 0;
+          const allocated = dc.total_allocated || 0;
+          const pct = requested > 0 ? Math.min(100, Math.round((allocated / requested) * 100)) : 0;
+          return (
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDCDetail(dc.id)}
+                    className="font-mono text-sm font-bold text-[#2563EB] dark:text-blue-400 hover:underline text-left"
+                  >
+                    {dc.dc_number}
+                  </button>
+                  <p className="font-semibold text-[#172033] dark:text-white mt-0.5 truncate">
+                    {dc.vendor_name || dc.vendor_id}
+                  </p>
+                  {dc.client_name && (
+                    <p className="text-[11px] text-[#64748B] dark:text-slate-400 truncate">Client: {dc.client_name}</p>
+                  )}
+                </div>
+                <StatusBadge status={dc.status} className="shrink-0" />
+              </div>
+
+              {dc.purpose && <p className="text-[11px] text-[#64748B] dark:text-slate-300 line-clamp-2">{dc.purpose}</p>}
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <div className="flex-1 max-w-[120px] h-1.5 bg-slate-200 dark:bg-[#24344D] rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${pct >= 100 ? 'bg-[#2563EB]' : 'bg-amber-500'}`} style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums">
+                    {allocated}/{requested}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] text-[#64748B] dark:text-slate-400 shrink-0">
+                  {String(dc.dispatch_date || '').slice(0, 10)}
+                </span>
+              </div>
+
+              <div className="pt-1">
+                <Button variant="secondary" size="sm" onClick={() => handleOpenDCDetail(dc.id)} className="w-full">
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>{canWrite ? 'Process / Allocate' : 'View Challan'}</span>
+                </Button>
+              </div>
+            </div>
+          );
+        }}
         toolbarFilters={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:flex lg:flex-wrap items-center gap-2 w-full md:w-auto">
             {canViewAllFacilities && (
               <select
                 value={facilityFilter}
                 onChange={(e) => setFacilityFilter(e.target.value)}
                 aria-label="Filter by facility"
-                className="input py-1 text-xs h-8 w-36"
+                className="input py-1 text-xs md:h-8 w-full lg:w-36"
               >
                 <option value="ALL">All Facilities</option>
                 {locations.map((loc) => (
@@ -546,7 +615,7 @@ export const OutwardOperations: React.FC = () => {
               value={partyFilter}
               onChange={(e) => setPartyFilter(e.target.value)}
               aria-label="Filter by vendor or client"
-              className="input py-1 text-xs h-8 w-40"
+              className="input py-1 text-xs md:h-8 w-full lg:w-40"
             >
               <option value="">All Vendors / Clients</option>
               {parties.map((p) => (
@@ -558,13 +627,13 @@ export const OutwardOperations: React.FC = () => {
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value)}
               aria-label="Filter by dispatch date"
-              className="input py-1 text-xs h-8 w-36 font-mono"
+              className="input py-1 text-xs md:h-8 w-full lg:w-36 font-mono"
             />
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               aria-label="Filter by status"
-              className="input py-1 text-xs h-8 w-36"
+              className="input py-1 text-xs md:h-8 w-full lg:w-36"
             >
               <option value="">All Statuses</option>
               <option value="Draft">Draft</option>
@@ -582,11 +651,11 @@ export const OutwardOperations: React.FC = () => {
       )}
 
       {selectedDC && !loadingDetail && (
-        <div className="card p-5 space-y-6 border-l-4 border-l-navy-800">
+        <div className="card p-3.5 sm:p-5 space-y-5 sm:space-y-6 border-l-4 border-l-navy-800">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#E2E8F0] dark:border-[#24344D] gap-3">
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-lg font-bold text-[#172033] dark:text-white font-mono">{selectedDC.dc_number}</h3>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base sm:text-lg font-bold text-[#172033] dark:text-white font-mono break-all">{selectedDC.dc_number}</h3>
                 <StatusBadge status={selectedDC.status} />
                 <span className="font-mono text-xs text-[#64748B] dark:text-slate-300 bg-slate-100 dark:bg-[#17243A] px-2 py-0.5 rounded">
                   From {selectedDC.from_location_name}
@@ -605,7 +674,7 @@ export const OutwardOperations: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => handlePreviewPDF(selectedDC.id)} loading={loadingPdfPreview}>
                 <Eye className="w-3.5 h-3.5" />
                 <span>Preview PDF</span>
@@ -615,9 +684,11 @@ export const OutwardOperations: React.FC = () => {
                 <span>Challan PDF</span>
               </Button>
               <button
+                type="button"
                 onClick={() => setSelectedDC(null)}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-[#24344D] text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#17243A]"
+                className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg border border-slate-200 dark:border-[#24344D] text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#17243A]"
                 title="Close DC detail"
+                aria-label="Close DC detail"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -628,10 +699,40 @@ export const OutwardOperations: React.FC = () => {
           <div className="space-y-2.5">
             <h4 className="text-xs font-semibold text-[#172033] dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
               <Boxes className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
-              <span>Line Items & Physical Unit Allocation</span>
+              <span>Line Items &amp; Physical Unit Allocation</span>
             </h4>
 
-            <div className="overflow-x-auto rounded-lg border border-[#E2E8F0] dark:border-[#24344D]">
+            <div className="md:hidden space-y-2.5">
+              {selectedDC.items?.map((itm: any) => (
+                <div key={itm.id} className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] bg-[#F8FAFC] dark:bg-[#17243A] space-y-2.5 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-[#172033] dark:text-white block">{itm.part_number}</span>
+                    <span className="font-semibold text-[#172033] dark:text-slate-200 block">{itm.part_name}</span>
+                    <span className="text-[11px] text-[#64748B] dark:text-slate-400">
+                      {itm.material || '—'} · {itm.item_purpose || 'Standard'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-center p-2 rounded bg-white dark:bg-[#111C2E] border border-[#E2E8F0] dark:border-[#24344D]">
+                    <div>
+                      <span className="text-[10px] text-[#64748B] uppercase block">Requested</span>
+                      <span className="font-mono font-bold">{itm.requested_quantity}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-[#64748B] uppercase block">Allocated</span>
+                      <span className="font-mono font-bold text-[#2563EB] dark:text-blue-400">{itm.allocated_quantity}</span>
+                    </div>
+                  </div>
+                  {canWrite && (
+                    <Button size="sm" variant="primary" className="w-full" onClick={() => handleOpenAllocModal(itm)}>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Select &amp; Dispatch Unit</span>
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto rounded-lg border border-[#E2E8F0] dark:border-[#24344D]">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -711,7 +812,7 @@ export const OutwardOperations: React.FC = () => {
                         <div className="text-[11px] text-[#64748B] dark:text-slate-300">
                           <span className="text-[#16A34A] dark:text-emerald-400 font-semibold block mb-0.5">Verified Source Receipt:</span>
                           <span className="font-mono text-[10px] bg-white dark:bg-[#111C2E] px-1.5 py-0.5 rounded border border-[#E2E8F0] dark:border-[#24344D] text-[#172033] dark:text-slate-200 inline-block truncate max-w-full">
-                            {alc.inward_unit_receipt_id}
+                            {alc.source_receipt_id || alc.inward_unit_receipt_id || 'Verified'}
                           </span>
                         </div>
 
@@ -741,20 +842,21 @@ export const OutwardOperations: React.FC = () => {
                 <span>Dispatch Challan & Transit Documents ({dcAttachments.length})</span>
               </h4>
               {canWrite && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                   <select
                     value={docType}
                     onChange={(e) => setDocType(e.target.value)}
-                    className="input py-1 text-xs w-36"
+                    aria-label="Attachment document type"
+                    className="input py-1 text-xs w-full sm:w-40"
                   >
                     <option value="challan">Signed Challan</option>
                     <option value="photo">Dispatch Photo</option>
                     <option value="eway_bill">E-Way Bill</option>
                     <option value="packing_list">Packing List</option>
                   </select>
-                  <label className="btn-secondary cursor-pointer inline-flex items-center gap-1.5 text-xs py-1.5 px-3">
+                  <label className="btn btn-sm btn-secondary cursor-pointer inline-flex items-center justify-center gap-1.5 text-xs min-h-[44px] sm:min-h-0 px-3">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>{uploadingDoc ? 'Uploading...' : 'Attach File'}</span>
+                    <span>{uploadingDoc ? 'Uploading...' : 'Attach File / Photo'}</span>
                     <input
                       type="file"
                       accept="image/*,.pdf,.doc,.docx"
@@ -824,7 +926,7 @@ export const OutwardOperations: React.FC = () => {
         )}
 
         <form onSubmit={handleCreateDC} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
                 DC Number (Auto if blank)
@@ -839,44 +941,19 @@ export const OutwardOperations: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
-                Destination Party *
-              </label>
-              <select
-                value={newVendorId}
-                onChange={(e) => setNewVendorId(e.target.value)}
-                required
-                className="input"
-              >
-                {parties.length === 0 ? (
-                  <option value="" disabled>No registered destination parties found</option>
-                ) : (
-                  parties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.code})
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">
-                Dispatch Facility *
-              </label>
-              {isAdmin ? (
-                <select
-                  value={createFacility}
-                  onChange={(e) => setCreateFacility(e.target.value)}
-                  className="input font-mono"
-                >
-                  {locations.map((loc) => (
-                    <option key={loc} value={loc}>{loc}</option>
-                  ))}
-                </select>
-              ) : (
-                <input type="text" value={assignedFacility} disabled className="input font-mono bg-slate-100 dark:bg-[#17243A]" />
-              )}
+              <PartyCombobox
+                id="outward-destination-party"
+                label="Destination Party"
+                value={destinationPartyInput}
+                selectedId={newVendorId}
+                parties={parties}
+                placeholder="Search existing or type new destination party..."
+                newActionPrefix="Use new party"
+                onChange={(text, matchedId) => {
+                  setDestinationPartyInput(text);
+                  setNewVendorId(matchedId);
+                }}
+              />
             </div>
           </div>
 
@@ -928,7 +1005,7 @@ export const OutwardOperations: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Vehicle No</label>
               <input
@@ -950,23 +1027,13 @@ export const OutwardOperations: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Driver Name & Phone</label>
+              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">Driver Name &amp; Phone</label>
               <input
                 type="text"
                 value={newDriver}
                 onChange={(e) => setNewDriver(e.target.value)}
                 placeholder="e.g. Sunil Kadam"
                 className="input"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#172033] dark:text-slate-200 mb-1">E-Way Bill No</label>
-              <input
-                type="text"
-                value={newEway}
-                onChange={(e) => setNewEway(e.target.value)}
-                placeholder="e.g. EWB-8819283719"
-                className="input font-mono"
               />
             </div>
           </div>
@@ -984,9 +1051,9 @@ export const OutwardOperations: React.FC = () => {
               </button>
             </div>
 
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+            <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
               {newItems.map((itm, idx) => (
-                <div key={idx} className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-[#F8FAFC] dark:bg-[#17243A] p-2.5 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] text-xs">
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-[#F8FAFC] dark:bg-[#17243A] p-2.5 rounded-lg border border-[#E2E8F0] dark:border-[#24344D] text-xs">
                   <select
                     value={itm.catalog_id}
                     onChange={(e) => {
@@ -994,7 +1061,8 @@ export const OutwardOperations: React.FC = () => {
                       updated[idx].catalog_id = e.target.value;
                       setNewItems(updated);
                     }}
-                    className="input flex-1 min-w-[180px]"
+                    aria-label={`Line item ${idx + 1} part`}
+                    className="input sm:col-span-5"
                     required
                   >
                     {catalogue.length === 0 ? (
@@ -1008,51 +1076,56 @@ export const OutwardOperations: React.FC = () => {
                     )}
                   </select>
 
-                  <input
-                    type="number"
-                    min="1"
-                    value={itm.requested_quantity}
-                    onChange={(e) => {
-                      const updated = [...newItems];
-                      updated[idx].requested_quantity = parseInt(e.target.value) || 1;
-                      setNewItems(updated);
-                    }}
-                    placeholder="Qty"
-                    className="input w-20 font-mono text-center"
-                    required
-                  />
+                  <div className="flex items-center gap-2 sm:col-span-7">
+                    <input
+                      type="number"
+                      min="1"
+                      value={itm.requested_quantity}
+                      onChange={(e) => {
+                        const updated = [...newItems];
+                        updated[idx].requested_quantity = parseInt(e.target.value) || 1;
+                        setNewItems(updated);
+                      }}
+                      placeholder="Qty"
+                      aria-label={`Line item ${idx + 1} quantity`}
+                      className="input w-20 sm:w-24 font-mono text-center shrink-0"
+                      required
+                    />
 
-                  <input
-                    type="text"
-                    value={itm.item_purpose}
-                    onChange={(e) => {
-                      const updated = [...newItems];
-                      updated[idx].item_purpose = e.target.value;
-                      setNewItems(updated);
-                    }}
-                    placeholder="Item Purpose"
-                    className="input flex-1"
-                  />
+                    <input
+                      type="text"
+                      value={itm.item_purpose}
+                      onChange={(e) => {
+                        const updated = [...newItems];
+                        updated[idx].item_purpose = e.target.value;
+                        setNewItems(updated);
+                      }}
+                      placeholder="Item Purpose"
+                      aria-label={`Line item ${idx + 1} purpose`}
+                      className="input flex-1 min-w-0"
+                    />
 
-                  {newItems.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeItemRow(idx)}
-                      className="text-slate-400 hover:text-red-600 p-1"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
+                    {newItems.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeItemRow(idx)}
+                        aria-label={`Remove line item ${idx + 1}`}
+                        className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-slate-400 hover:text-red-600 p-1.5 rounded shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D]">
-            <Button variant="secondary" type="button" onClick={() => setShowCreateModal(false)}>
+          <div className="flex flex-wrap-reverse sm:flex-row justify-end gap-2 pt-3 border-t border-[#E2E8F0] dark:border-[#24344D]">
+            <Button variant="secondary" type="button" onClick={() => setShowCreateModal(false)} className="w-full sm:w-auto">
               Cancel
             </Button>
-            <Button type="submit" variant="primary" loading={createSubmitting}>
+            <Button type="submit" variant="primary" loading={createSubmitting} className="w-full sm:w-auto">
               Create Outward DC
             </Button>
           </div>
@@ -1082,9 +1155,9 @@ export const OutwardOperations: React.FC = () => {
         </div>
 
         {/* Scan QR / Enter UID to Dispatch directly */}
-        <form onSubmit={handleScanAndDispatch} className="mb-4 flex gap-2">
+        <form onSubmit={handleScanAndDispatch} className="mb-4 flex flex-col min-[420px]:flex-row gap-2">
           <div className="relative flex-1">
-            <QrCode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <QrCode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={qrScanInput}
@@ -1093,9 +1166,9 @@ export const OutwardOperations: React.FC = () => {
               className="input pl-9 font-mono text-xs"
             />
           </div>
-          <Button type="submit" variant="primary" disabled={allocSubmitting || !qrScanInput.trim()}>
+          <Button type="submit" variant="primary" disabled={allocSubmitting || !qrScanInput.trim()} className="w-full min-[420px]:w-auto">
             <Send className="w-3.5 h-3.5" />
-            <span>Scan & Dispatch</span>
+            <span>Scan &amp; Dispatch</span>
           </Button>
         </form>
 
@@ -1133,10 +1206,10 @@ export const OutwardOperations: React.FC = () => {
               {eligibleUnits.map((u: any) => (
                 <div
                   key={u.uid}
-                  className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] hover:border-navy-600 flex items-center justify-between gap-3 transition text-xs"
+                  className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#17243A] border border-[#E2E8F0] dark:border-[#24344D] hover:border-navy-600 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition text-xs"
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-bold text-[#172033] dark:text-white text-sm">{u.uid}</span>
                       <StatusBadge status={u.current_status} />
                     </div>
@@ -1154,7 +1227,7 @@ export const OutwardOperations: React.FC = () => {
                     variant="primary"
                     disabled={allocSubmitting}
                     onClick={() => setPendingDispatchUnit(u)}
-                    className="shrink-0"
+                    className="w-full sm:w-auto shrink-0"
                   >
                     <Send className="w-3 h-3" />
                     <span>Dispatch</span>
@@ -1220,11 +1293,16 @@ export const OutwardOperations: React.FC = () => {
         }
       >
         {pdfPreviewUrl && (
-          <iframe
-            src={pdfPreviewUrl}
-            title="Delivery Challan PDF Preview"
-            className="w-full h-[65vh] border border-[#E2E8F0] dark:border-[#24344D] rounded bg-slate-100 dark:bg-[#0B1220]"
-          />
+          <div className="space-y-2">
+            <iframe
+              src={pdfPreviewUrl}
+              title="Delivery Challan PDF Preview"
+              className="w-full h-[52vh] sm:h-[65vh] border border-[#E2E8F0] dark:border-[#24344D] rounded bg-slate-100 dark:bg-[#0B1220]"
+            />
+            <p className="sm:hidden text-[11px] text-[#64748B] dark:text-slate-400 text-center">
+              On mobile browsers, tap &ldquo;Open / Print PDF&rdquo; below to view multi-page challans cleanly.
+            </p>
+          </div>
         )}
       </Modal>
     </div>

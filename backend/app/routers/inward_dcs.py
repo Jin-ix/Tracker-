@@ -14,6 +14,7 @@ from app.rbac import get_current_user, require_staff_or_admin, check_location_pe
 from app.audit import log_audit
 from app.config import settings
 from app.qr_payload import generate_qr_token, build_secure_qr_payload
+from app.routers.business_parties import resolve_or_create_business_party
 from app.security.ids import clean_search
 from app.security.logging import EVENT_INWARD_CREATED, EVENT_RETURN, log_security_event
 from app.security.rate_limit import rate_limit
@@ -96,27 +97,33 @@ def create_inward_dc(
     rate_limit("inward-dc-create", 60, 60, key="user")(request, user)
     if not check_location_permission(user, dc_in.receiving_location_id):
         raise HTTPException(status_code=403, detail="You are not authorized to create inward transactions at this facility.")
-    
-    vendor = db.query(BusinessParty).filter(BusinessParty.id == dc_in.vendor_id).first()
-    if not vendor:
-        raise HTTPException(status_code=400, detail="Invalid supplying vendor selected")
-    
+
+    vendor = resolve_or_create_business_party(
+        db,
+        dc_in.vendor_id,
+        dc_in.vendor_name,
+        user.id,
+        default_type="vendor",
+        source="inward_dc",
+        required_label="Supplying vendor",
+    )
+
     if dc_in.client_id:
         client = db.query(BusinessParty).filter(BusinessParty.id == dc_in.client_id).first()
         if not client:
             raise HTTPException(status_code=400, detail="Invalid client selected")
-    
+
     dc_num = dc_in.dc_number.strip() if dc_in.dc_number else generate_inward_dc_number(db)
     existing = db.query(InwardDC).filter(InwardDC.dc_number == dc_num).first()
     if existing:
         raise HTTPException(status_code=400, detail=f"Inward DC number '{dc_num}' already exists")
-    
+
     dc_id = f"IN-DC-{datetime.datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
     dc = InwardDC(
         id=dc_id,
         dc_number=dc_num,
         client_id=dc_in.client_id,
-        vendor_id=dc_in.vendor_id,
+        vendor_id=vendor.id,
         receiving_location_id=dc_in.receiving_location_id,
         received_date=dc_in.received_date or datetime.datetime.utcnow(),
         purpose=dc_in.purpose or "Raw Material / Component Inward",
@@ -139,7 +146,7 @@ def create_inward_dc(
             catalog = db.query(PartCatalog).filter(PartCatalog.part_number == itm_in.catalog_id).first()
         if not catalog:
             raise HTTPException(status_code=400, detail=f"Invalid part catalog '{itm_in.catalog_id}'")
-        
+
         item = InwardDCItem(
             inward_dc_id=dc.id,
             catalog_id=catalog.id,
@@ -148,16 +155,19 @@ def create_inward_dc(
             remarks=itm_in.remarks
         )
         db.add(item)
-    
+
     db.commit()
     db.refresh(dc)
 
-    log_audit(db, user.id, "CREATE_INWARD_DC", "InwardDC", dc.id, after={"dc_number": dc.dc_number})
+    log_audit(db, user.id, "CREATE_INWARD_DC", "InwardDC", dc.id, after={"dc_number": dc.dc_number, "vendor_id": vendor.id})
     log_security_event(EVENT_INWARD_CREATED, "success", user=user, request=request, resource_type="InwardDC", resource_id=dc.id,
                         detail=f"dc_number={dc.dc_number} items={len(dc.items)}")
     return {
         "id": dc.id,
         "dc_number": dc.dc_number,
+        "vendor_id": dc.vendor_id,
+        "vendor_name": vendor.name,
+        "receiving_location_id": dc.receiving_location_id,
         "status": dc.status,
         "message": "Inward DC created successfully",
         "items": [{"id": itm.id, "catalog_id": itm.catalog_id, "expected_quantity": itm.expected_quantity} for itm in dc.items]

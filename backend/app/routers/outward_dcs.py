@@ -1,5 +1,8 @@
 import datetime
+import re
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query, Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
 from app.database import get_db
@@ -11,6 +14,7 @@ from app.schemas import OutwardDCCreate, OutwardUnitAllocationCreate
 from app.rbac import get_current_user, require_staff_or_admin, check_location_permission, can_read_record, scope_to_user_locations
 from app.audit import log_audit
 from app.pdf_generator import generate_delivery_challan_pdf
+from app.routers.business_parties import resolve_or_create_business_party
 from app.security.ids import clean_search, safe_filename_part
 from app.security.logging import EVENT_DISPATCH, EVENT_OUTWARD_CREATED, log_security_event
 from app.security.rate_limit import rate_limit
@@ -86,6 +90,28 @@ def list_outward_dcs(
         })
     return out
 
+def _resolve_from_location_id(db: Session, user: User, requested_loc: Optional[str]) -> str:
+    """Resolve dispatch facility when omitted and validate authorization."""
+    if requested_loc:
+        loc = db.query(Location).filter(Location.id == requested_loc, Location.active == True).first()  # noqa: E712
+        if not loc:
+            raise HTTPException(status_code=400, detail=f"Dispatch facility '{requested_loc}' not found")
+        if not check_location_permission(user, loc.id):
+            raise HTTPException(status_code=403, detail="You are not authorized to dispatch materials from this facility.")
+        return loc.id
+
+    candidates = [loc_id for loc_id in (user.assigned_locations or []) if loc_id]
+    if candidates:
+        loc = db.query(Location).filter(Location.id.in_(candidates), Location.active == True).order_by(Location.id.asc()).first()  # noqa: E712
+        if loc and check_location_permission(user, loc.id):
+            return loc.id
+
+    fallback = db.query(Location).filter(Location.active == True).order_by(Location.id.asc()).first()  # noqa: E712
+    if fallback and check_location_permission(user, fallback.id):
+        return fallback.id
+    raise HTTPException(status_code=403, detail="No authorized dispatch facility is configured for your account.")
+
+
 @router.post("", response_model=Dict[str, Any], status_code=status.HTTP_201_CREATED)
 def create_outward_dc(
     dc_in: OutwardDCCreate,
@@ -94,30 +120,34 @@ def create_outward_dc(
     user: User = Depends(require_staff_or_admin)
 ):
     rate_limit("outward-dc-create", 60, 60, key="user")(request, user)
-    if not check_location_permission(user, dc_in.from_location_id):
-        raise HTTPException(status_code=403, detail="You are not authorized to dispatch materials from this facility.")
-    
-    vendor = db.query(BusinessParty).filter(BusinessParty.id == dc_in.vendor_id).first()
-    if not vendor:
-        raise HTTPException(status_code=400, detail="Invalid destination party selected")
-    
+    from_location_id = _resolve_from_location_id(db, user, dc_in.from_location_id)
+    vendor = resolve_or_create_business_party(
+        db,
+        dc_in.vendor_id,
+        dc_in.destination_party_name,
+        user.id,
+        default_type="both",
+        source="outward_dc",
+        required_label="Destination party",
+    )
+
     if dc_in.client_id:
         client = db.query(BusinessParty).filter(BusinessParty.id == dc_in.client_id).first()
         if not client:
             raise HTTPException(status_code=400, detail="Invalid client selected")
-    
+
     dc_num = dc_in.dc_number.strip() if dc_in.dc_number else generate_outward_dc_number(db)
     existing = db.query(OutwardDC).filter(OutwardDC.dc_number == dc_num).first()
     if existing:
         raise HTTPException(status_code=400, detail=f"Outward DC number '{dc_num}' already exists")
-    
+
     dc_id = f"OUT-DC-{datetime.datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
     dc = OutwardDC(
         id=dc_id,
         dc_number=dc_num,
         client_id=dc_in.client_id,
-        vendor_id=dc_in.vendor_id,
-        from_location_id=dc_in.from_location_id,
+        vendor_id=vendor.id,
+        from_location_id=from_location_id,
         dispatch_date=dc_in.dispatch_date or datetime.datetime.utcnow(),
         expected_return_date=dc_in.expected_return_date,
         purpose=dc_in.purpose or "Delivery Challan / External Processing",
@@ -140,7 +170,7 @@ def create_outward_dc(
             catalog = db.query(PartCatalog).filter(PartCatalog.part_number == itm_in.catalog_id).first()
         if not catalog:
             raise HTTPException(status_code=400, detail=f"Invalid part catalog '{itm_in.catalog_id}'")
-        
+
         item = OutwardDCItem(
             outward_dc_id=dc.id,
             catalog_id=catalog.id,
@@ -149,16 +179,19 @@ def create_outward_dc(
             remarks=itm_in.remarks
         )
         db.add(item)
-    
+
     db.commit()
     db.refresh(dc)
 
-    log_audit(db, user.id, "CREATE_OUTWARD_DC", "OutwardDC", dc.id, after={"dc_number": dc.dc_number})
+    log_audit(db, user.id, "CREATE_OUTWARD_DC", "OutwardDC", dc.id, after={"dc_number": dc.dc_number, "vendor_id": vendor.id})
     log_security_event(EVENT_OUTWARD_CREATED, "success", user=user, request=request, resource_type="OutwardDC", resource_id=dc.id,
                         detail=f"dc_number={dc.dc_number} items={len(dc.items)}")
     return {
         "id": dc.id,
         "dc_number": dc.dc_number,
+        "vendor_id": dc.vendor_id,
+        "vendor_name": vendor.name,
+        "from_location_id": dc.from_location_id,
         "status": dc.status,
         "message": "Outward DC created successfully",
         "items": [{"id": itm.id, "catalog_id": itm.catalog_id, "requested_quantity": itm.requested_quantity} for itm in dc.items]

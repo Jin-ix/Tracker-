@@ -386,10 +386,10 @@ export const PartInfoPage: React.FC = () => {
 
       {/* Passport Hero Header Card */}
       <section className="card overflow-hidden">
-        <div className="bg-[#0F172A] text-white px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
+        <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs font-bold bg-white dark:bg-[#111C2E]/10 border border-white/20 px-2.5 py-0.5 rounded text-sky-300">
+              <span className="font-mono text-xs font-bold bg-white/10 border border-white/20 px-2.5 py-0.5 rounded text-sky-300 break-all">
                 {p.uid}
               </span>
               <span className="text-[11px] font-mono text-slate-300">
@@ -399,21 +399,21 @@ export const PartInfoPage: React.FC = () => {
                 {p.qr_version || 'PT2'} Cryptographic Token
               </span>
             </div>
-            <h1 className="text-xl font-bold text-white tracking-tight">{p.name}</h1>
+            <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight break-words">{p.name}</h1>
             {p.description && <p className="text-xs text-slate-300 max-w-2xl">{p.description}</p>}
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <div className="text-right">
+          <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
+            <div className="md:text-right">
               <span className="text-[10px] uppercase tracking-wider text-slate-400 block mb-1">Lifecycle State</span>
               <StatusBadge status={p.status} />
             </div>
 
-            <div className="bg-white p-1.5 rounded-md border border-slate-300 shadow-sm">
+            <div className="bg-white p-1.5 rounded-md border border-slate-300 shadow-sm shrink-0">
               {qrPreviewUrl ? (
                 <img src={qrPreviewUrl} alt={`QR ${p.uid}`} className="w-16 h-16 object-contain" />
               ) : (
-                <QrCode className="w-16 h-16 text-[#172033] dark:text-white" aria-hidden="true" />
+                <QrCode className="w-16 h-16 text-[#172033]" aria-hidden="true" />
               )}
             </div>
           </div>
@@ -466,8 +466,8 @@ export const PartInfoPage: React.FC = () => {
         })()}
 
         {/* Operational Action Command Strip */}
-        <div className="px-5 py-3 bg-[#F8FAFC] dark:bg-[#17243A] border-b border-[#E2E8F0] dark:border-[#24344D] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[#64748B] dark:text-slate-300">
+        <div className="px-4 sm:px-5 py-3 bg-[#F8FAFC] dark:bg-[#17243A] border-b border-[#E2E8F0] dark:border-[#24344D] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#64748B] dark:text-slate-300">
             <span>
               <strong className="text-[#172033] dark:text-slate-100">Serial:</strong>{' '}
               <span className="font-mono">{p.serial_number || p.serial || 'N/A'}</span>
@@ -497,7 +497,7 @@ export const PartInfoPage: React.FC = () => {
           </div>
 
           {!isReadOnly && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
               {p.is_part_unit && (
                 <>
                   <button
@@ -559,7 +559,7 @@ export const PartInfoPage: React.FC = () => {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-5 flex items-center gap-1 overflow-x-auto bg-white dark:bg-[#111C2E]">
+        <div className="px-3 sm:px-5 flex items-center gap-1 overflow-x-auto bg-white dark:bg-[#111C2E]">
           {[
             { id: 'overview', label: 'Overview & Custody', icon: Package },
             { id: 'timeline', label: `Movement Timeline (${(p.movement_history || []).length})`, icon: Clock },
@@ -574,10 +574,10 @@ export const PartInfoPage: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                className={`px-3.5 py-2.5 min-h-[44px] sm:min-h-0 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                   active
-                    ? 'border-[#0F172A] text-[#0F172A]'
-                    : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#172033] dark:text-slate-100'
+                    ? 'border-[#2563EB] text-[#172033] dark:text-white'
+                    : 'border-transparent text-[#64748B] dark:text-slate-400 hover:text-[#172033] dark:hover:text-slate-100'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -763,8 +763,34 @@ export const PartInfoPage: React.FC = () => {
             {(p.inward_receipts || []).length === 0 ? (
               <p className="p-8 text-center text-xs text-slate-400">No inward unit receipt records logged.</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="data-table">
+              <>
+                <div className="md:hidden divide-y divide-[#E2E8F0] dark:divide-[#24344D]">
+                  {p.inward_receipts.map((rec: any) => (
+                    <div key={rec.receipt_id} className="p-3.5 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-mono font-bold text-[#172033] dark:text-white block">{rec.receipt_id}</span>
+                          <span className="font-mono text-[11px] text-[#64748B] dark:text-slate-400">
+                            {rec.dc_number} · {rec.received_date}
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold bg-slate-100 dark:bg-[#17243A] px-2 py-0.5 rounded">
+                          Qty {rec.quantity_received}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge status={rec.condition} dot={false} />
+                        <StatusBadge status={rec.inspection_status} dot={false} />
+                      </div>
+                      <p className="text-[11px] text-[#64748B] dark:text-slate-300">
+                        {rec.inspector !== 'N/A' && <strong>{rec.inspector}: </strong>}
+                        {rec.remarks || rec.inspection_notes || '—'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="data-table">
                   <thead>
                     <tr>
                       <th>Receipt ID</th>
@@ -796,12 +822,13 @@ export const PartInfoPage: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
-              </div>
+                </div>
+              </>
             )}
           </div>
 
           <div className="card overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/70">
+            <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/70 dark:bg-[#17243A]">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
                 Outward Allocations History ({(p.outward_allocations || []).length})
               </h3>
@@ -809,8 +836,32 @@ export const PartInfoPage: React.FC = () => {
             {(p.outward_allocations || []).length === 0 ? (
               <p className="p-8 text-center text-xs text-slate-400">No outward dispatch allocations logged.</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="data-table">
+              <>
+                <div className="md:hidden divide-y divide-[#E2E8F0] dark:divide-[#24344D]">
+                  {p.outward_allocations.map((alc: any) => (
+                    <div key={alc.allocation_id} className="p-3.5 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-mono font-bold text-[#172033] dark:text-white block">{alc.allocation_id}</span>
+                          <span className="font-mono text-[11px] text-[#64748B] dark:text-slate-400">{alc.dc_number}</span>
+                        </div>
+                        <StatusBadge status={alc.status} />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <div>
+                          <span className="text-[#64748B] dark:text-slate-400 block">Destination</span>
+                          <span className="font-medium">{alc.vendor || alc.destination_location || '—'}</span>
+                        </div>
+                        <div>
+                          <span className="text-[#64748B] dark:text-slate-400 block">Disp / Returned</span>
+                          <span className="font-mono font-semibold">{alc.quantity_dispatched} / {alc.quantity_returned}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="data-table">
                   <thead>
                     <tr>
                       <th>Allocation ID</th>
@@ -834,7 +885,8 @@ export const PartInfoPage: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
-              </div>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -842,31 +894,32 @@ export const PartInfoPage: React.FC = () => {
 
       {/* TAB 4: Attachments & Documents Vault */}
       {activeTab === 'attachments' && (
-        <div className="card p-5 space-y-4">
+        <div className="card p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E8F0] dark:border-[#24344D] pb-3">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
-                Photographs, Certificates, Drawings & Challans
+                Photographs, Certificates, Drawings &amp; Challans
               </h3>
               <p className="text-[11px] text-[#64748B] dark:text-slate-400">Multi-file evidence attached to {p.uid}</p>
             </div>
 
             {!isReadOnly && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                 <select
                   value={attachDocType}
                   onChange={(e) => setAttachDocType(e.target.value as any)}
-                  className="input py-1 h-8 text-xs w-36"
+                  aria-label="Attachment category"
+                  className="input py-1 md:h-8 text-xs w-full sm:w-40"
                 >
                   <option value="photo">Photograph</option>
                   <option value="certificate">QC Certificate</option>
                   <option value="drawing">Eng. Drawing</option>
                   <option value="challan">Challan Copy</option>
                 </select>
-                <label className="btn btn-sm btn-primary cursor-pointer">
+                <label className="btn btn-sm btn-primary cursor-pointer min-h-[44px] sm:min-h-0 justify-center">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Upload File</span>
-                  <input type="file" onChange={handleUploadDirectAttachment} className="hidden" />
+                  <span>Upload File / Photo</span>
+                  <input type="file" accept="image/*,.pdf,.doc,.docx" onChange={handleUploadDirectAttachment} className="hidden" />
                 </label>
               </div>
             )}
@@ -885,7 +938,7 @@ export const PartInfoPage: React.FC = () => {
                   <div key={att.id} className="border border-[#E2E8F0] dark:border-[#24344D] rounded-lg overflow-hidden bg-[#F8FAFC] dark:bg-[#17243A] flex flex-col justify-between">
                     {isImage ? (
                       <a href={att.url} target="_blank" rel="noreferrer" className="block h-36 bg-slate-200 overflow-hidden">
-                        <img src={att.url} alt={att.file_name || 'Attachment'} className="w-full h-full object-cover" />
+                        <img src={att.url} alt={att.file_name || 'Attachment'} loading="lazy" className="w-full h-full object-cover" />
                       </a>
                     ) : (
                       <div className="h-24 bg-slate-100 dark:bg-[#17243A] flex items-center justify-center text-slate-400">
@@ -918,9 +971,9 @@ export const PartInfoPage: React.FC = () => {
       {/* TAB 5: Label Print & Reprint Audit History */}
       {activeTab === 'labels' && (
         <div className="card overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/70 flex items-center justify-between">
+          <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#24344D] bg-slate-50/70 dark:bg-[#17243A] flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#172033] dark:text-slate-100">
-              Industrial QR Label Print & Reprint Audit History
+              Industrial QR Label Print &amp; Reprint Audit History
             </h3>
             {!isReadOnly && (
               <Button variant="primary" size="sm" onClick={handlePrintOrReprint} leftIcon={<Printer className="w-3.5 h-3.5" />}>
@@ -931,8 +984,25 @@ export const PartInfoPage: React.FC = () => {
           {(p.label_history || []).length === 0 ? (
             <p className="p-8 text-center text-xs text-slate-400">No physical thermal labels printed yet.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="data-table">
+            <>
+              <div className="md:hidden divide-y divide-[#E2E8F0] dark:divide-[#24344D]">
+                {p.label_history.map((lh: any) => (
+                  <div key={lh.id} className="p-3.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`badge ${lh.copy_type === 'Initial' ? 'badge-green' : 'badge-amber'}`}>
+                        {lh.copy_type}
+                      </span>
+                      <span className="font-mono text-[11px] text-[#64748B] dark:text-slate-400">{lh.printed_at}</span>
+                    </div>
+                    <div className="font-mono font-semibold text-[#172033] dark:text-white">
+                      {lh.code_type} ({lh.format}) · By {lh.printed_by}
+                    </div>
+                    {lh.reason && <p className="text-[11px] text-[#64748B] dark:text-slate-300">{lh.reason}</p>}
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="data-table">
                 <thead>
                   <tr>
                     <th>Copy Type</th>
@@ -958,7 +1028,8 @@ export const PartInfoPage: React.FC = () => {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1005,7 +1076,7 @@ export const PartInfoPage: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="label">Dispatch Date</label>
               <input type="date" value={dispDate} onChange={(e) => setDispDate(e.target.value)} className="input font-mono" />
@@ -1116,7 +1187,7 @@ export const PartInfoPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="label">Qty Received *</label>
               <input
@@ -1226,7 +1297,7 @@ export const PartInfoPage: React.FC = () => {
         size="md"
       >
         <form onSubmit={handleLifecycleSubmit} className="space-y-3.5">
-          <div className="grid grid-cols-4 gap-1 bg-slate-100 dark:bg-[#17243A] p-1 rounded-lg text-[11px] font-bold">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-slate-100 dark:bg-[#17243A] p-1 rounded-lg text-[11px] font-bold">
             {([
               ['inspect', 'Inspect'],
               ['transfer', 'Move'],
@@ -1237,7 +1308,7 @@ export const PartInfoPage: React.FC = () => {
                 key={key}
                 type="button"
                 onClick={() => setLcTab(key)}
-                className={`py-1.5 rounded-md transition ${
+                className={`py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-md transition ${
                   lcTab === key ? 'bg-[#0F172A] text-white' : 'text-[#64748B] dark:text-slate-300 hover:text-[#172033] dark:text-white'
                 }`}
               >

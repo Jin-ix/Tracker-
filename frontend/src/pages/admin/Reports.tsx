@@ -180,11 +180,10 @@ export const Reports: React.FC = () => {
               key={opt.id}
               type="button"
               onClick={() => setReportType(opt.id)}
-              className={`card p-3.5 text-left transition-colors flex flex-col justify-between border ${
-                isSelected
-                  ? 'border-[#2563EB] bg-blue-50/50 dark:bg-[#17243A] ring-1 ring-[#2563EB]'
-                  : 'border-[#E2E8F0] dark:border-[#24344D] hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-[#111C2E]'
-              }`}
+              className={`card p-3.5 text-left transition-colors flex flex-col justify-between border ${isSelected
+                ? 'border-[#2563EB] bg-blue-50/50 dark:bg-[#17243A] ring-1 ring-[#2563EB]'
+                : 'border-[#E2E8F0] dark:border-[#24344D] hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-[#111C2E]'
+                }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-1.5">
@@ -201,7 +200,7 @@ export const Reports: React.FC = () => {
 
       {/* Filters & Format Bar */}
       <div className="card p-3.5 flex flex-col lg:flex-row lg:items-end justify-between gap-3 no-print">
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 flex-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 flex-1">
           <div>
             <label htmlFor="rpt-date-from" className="label">Date From</label>
             <input
@@ -256,15 +255,15 @@ export const Reports: React.FC = () => {
           </div>
         </div>
 
-        <div className="shrink-0">
+        <div className="shrink-0 w-full lg:w-auto">
           <span className="label">Export Format</span>
-          <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0B1220] border border-[#E2E8F0] dark:border-[#24344D] p-0.5 rounded-md">
+          <div className="grid grid-cols-3 lg:flex items-center gap-1 bg-slate-100 dark:bg-[#0B1220] border border-[#E2E8F0] dark:border-[#24344D] p-0.5 rounded-md">
             {(['csv', 'xlsx', 'pdf'] as const).map((fmt) => (
               <button
                 key={fmt}
                 type="button"
                 onClick={() => setExportFormat(fmt)}
-                className={`px-3 py-1 rounded text-xs font-bold uppercase transition ${
+                className={`px-3 py-2 lg:py-1 min-h-[40px] lg:min-h-0 rounded text-xs font-bold uppercase transition ${
                   exportFormat === fmt
                     ? 'bg-white dark:bg-[#17243A] text-[#2563EB] dark:text-blue-400 shadow-sm'
                     : 'text-[#64748B] dark:text-slate-400 hover:text-[#172033] dark:hover:text-white'
@@ -297,28 +296,46 @@ export const Reports: React.FC = () => {
               No records match the selected report and filter criteria.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    {previewColumns.map((col) => (
-                      <th key={col}>{col}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {previewRows.slice(0, 100).map((row, idx) => (
-                    <tr key={idx}>
-                      {previewColumns.map((col) => (
-                        <td key={col} className="max-w-[240px] truncate" title={String(row[col] ?? '')}>
+            <>
+              <div className="md:hidden divide-y divide-[#E2E8F0] dark:divide-[#24344D]">
+                {previewRows.slice(0, 100).map((row, idx) => (
+                  <div key={idx} className="p-3.5 grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 text-xs">
+                    {previewColumns.map((col, colIdx) => (
+                      <div key={col} className={colIdx === 0 ? 'min-[400px]:col-span-2' : ''}>
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                          {col}
+                        </span>
+                        <span className="text-[#172033] dark:text-slate-100 break-words font-medium">
                           {String(row[col] ?? '—')}
-                        </td>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      {previewColumns.map((col) => (
+                        <th key={col}>{col}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {previewRows.slice(0, 100).map((row, idx) => (
+                      <tr key={idx}>
+                        {previewColumns.map((col) => (
+                          <td key={col} className="max-w-[240px] truncate" title={String(row[col] ?? '')}>
+                            {String(row[col] ?? '—')}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Section>
       )}
@@ -353,7 +370,7 @@ export const Reports: React.FC = () => {
           <iframe
             src={pdfPreviewUrl}
             title="Report PDF Preview"
-            className="w-full h-[65vh] border border-slate-200 rounded bg-slate-100"
+            className="w-full h-[52vh] sm:h-[65vh] border border-slate-200 rounded bg-slate-100"
           />
         )}
       </Modal>
