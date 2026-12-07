@@ -172,6 +172,19 @@ def enforce_configuration(s: "Settings") -> None:
     if s.SECRET_KEY and s.SECRET_KEY == s.QR_HMAC_SECRET and s.is_production:
         raise RuntimeError("SECRET_KEY and QR_HMAC_SECRET must be different values.")
 
+    is_vercel = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+    if is_vercel:
+        # Vercel terminates TLS at the edge and forwards host/proto headers to the FastAPI function.
+        if "TRUST_PROXY_HEADERS" not in os.environ:
+            s.TRUST_PROXY_HEADERS = True
+        # The deployment bundle directory is read-only on Vercel serverless functions; use /tmp when unset.
+        if "STORAGE_DIR" not in os.environ and s.STORAGE_DIR == "./storage_data":
+            s.STORAGE_DIR = "/tmp/tracker_storage_data"
+            logger.warning("Running on Vercel without external STORAGE_DIR; using ephemeral /tmp/tracker_storage_data.")
+        if "DATABASE_URL" not in os.environ and s.DATABASE_URL == "sqlite:///./tracker.db":
+            s.DATABASE_URL = "sqlite:////tmp/tracker.db"
+            logger.warning("Running on Vercel without DATABASE_URL; falling back to ephemeral /tmp/tracker.db.")
+
     s.DATABASE_URL = _secure_database_url(s.DATABASE_URL)
 
     # Fail fast on an invalid CORS allowlist rather than at the first request.
